@@ -1,0 +1,726 @@
+import { ELEMENT_META } from '../data/companions.js';
+import {
+  PROGRESSION_CONFIG,
+  UPGRADE_CONFIG,
+  UPGRADE_LIST,
+  getExpToNextLevel,
+  getUpgradeCost,
+} from '../data/progression.js';
+import { BATTLE_STATES } from '../engine/stateMachine.js';
+
+const STATE_LABELS = {
+  [BATTLE_STATES.INIT]: { text: 'KHỞI TẠO', cls: 'waiting' },
+  [BATTLE_STATES.TURN_START]: { text: 'ĐẦU LƯỢT', cls: 'waiting' },
+  [BATTLE_STATES.PLAYER_INPUT]: { text: 'LƯỢT CỦA BẠN', cls: 'ready' },
+  [BATTLE_STATES.QTE_ACTIVE]: { text: 'BẤM QTE!', cls: 'qte' },
+  [BATTLE_STATES.SKILL_RESOLVE]: { text: 'THI TRIỂN', cls: 'acting' },
+  [BATTLE_STATES.COMPANION_ACTION]: { text: 'ANH LINH', cls: 'acting' },
+  [BATTLE_STATES.ENEMY_TURN]: { text: 'LƯỢT QUÁI', cls: 'enemy' },
+  [BATTLE_STATES.CHECK_RESULT]: { text: 'KIỂM TRA', cls: 'waiting' },
+  [BATTLE_STATES.BATTLE_END]: { text: 'KẾT THÚC', cls: 'waiting' },
+};
+
+const STATUS_ICONS = {
+  shield: '🛡',
+  burn: '🔥',
+  poison: '☠',
+  stun: '⚡',
+  armor_break: '💔',
+  crit_buff: '👁',
+  freeze: '❄',
+  superconduct: '⚡',
+  mark_fire: '🔥',
+  mark_ice: '❄',
+  mark_lightning: '⚡',
+};
+
+export class BattleHud {
+  constructor() {
+    this.skillBarEl = document.getElementById('skill-bar');
+    this.tickerEl = document.getElementById('battle-ticker');
+    this.resultModalEl = document.getElementById('battle-result-modal');
+    this.stageMapModalEl = document.getElementById('stage-map-modal');
+    this.upgradeModalEl = document.getElementById('upgrade-modal');
+    this.resetModalEl = document.getElementById('confirm-reset-modal');
+    this.skillButtons = [];
+  }
+
+  renderSkillBar(skills, onSkillClick) {
+    this.skillBarEl.innerHTML = '';
+    this.skillButtons = [];
+
+    skills.forEach((skill, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `skill-slot${skill.slot === 6 ? ' ultimate-slot' : ''}`;
+      btn.dataset.slotIndex = String(idx);
+      btn.title = `${skill.name} — ${skill.description}`;
+
+      const costText = skill.rageCost > 0 ? `-${skill.rageCost} Nộ` : `+${skill.rageGain} Nộ`;
+      const costClass = skill.rageCost > 0 ? 'skill-cost' : 'skill-cost gain';
+
+      btn.innerHTML = `
+        <span class="hotkey-badge">${skill.hotkey}</span>
+        <span class="skill-icon">${skill.icon}</span>
+        <span class="skill-name">${skill.name}</span>
+        <span class="${costClass}">${costText}</span>
+        <span class="skill-cd-overlay hidden" aria-hidden="true"></span>
+      `;
+
+      btn.addEventListener('click', () => onSkillClick(idx));
+      this.skillBarEl.appendChild(btn);
+      this.skillButtons.push(btn);
+    });
+  }
+
+  updateSkillBar(skills, playerRage, cooldowns, canInput) {
+    skills.forEach((skill, idx) => {
+      const btn = this.skillButtons[idx];
+      if (!btn) return;
+      const cd = cooldowns[skill.id] || 0;
+      const notEnoughRage = playerRage < skill.rageCost;
+      const onCooldown = cd > 0;
+      const disabled = !canInput || onCooldown || notEnoughRage;
+
+      btn.classList.toggle('disabled', !canInput);
+      btn.classList.toggle('on-cooldown', onCooldown);
+      btn.classList.toggle('insufficient-rage', !onCooldown && notEnoughRage);
+      btn.disabled = disabled;
+
+      const overlay = btn.querySelector('.skill-cd-overlay');
+      if (overlay) {
+        if (onCooldown) {
+          overlay.textContent = `${cd}`;
+          overlay.classList.remove('hidden');
+        } else {
+          overlay.textContent = '';
+          overlay.classList.add('hidden');
+        }
+      }
+    });
+  }
+
+  updateHero(player) {
+    if (!player) return;
+    document.getElementById('hero-emblem').textContent = player.emblem;
+    document.getElementById('hero-name').textContent = player.name;
+    document.getElementById('hero-level').textContent = `Lv.${player.level}`;
+
+    const hpPct = Math.max(0, Math.min(100, (player.hp / player.maxHp) * 100));
+    document.getElementById('hero-hp-fill').style.width = `${hpPct}%`;
+    document.getElementById('hero-hp-text').textContent = `${player.hp} / ${player.maxHp}`;
+
+    const ragePct = Math.max(0, Math.min(100, (player.rage / player.maxRage) * 100));
+    document.getElementById('hero-rage-fill').style.width = `${ragePct}%`;
+    document.getElementById('hero-rage-text').textContent = `NỘ ${player.rage} / ${player.maxRage}`;
+
+    document.getElementById('rage-orb-liquid').style.height = `${ragePct}%`;
+    document.getElementById('rage-orb-value').textContent = String(player.rage);
+
+    this.renderStatusChips(document.getElementById('hero-statuses'), player.statuses || []);
+  }
+
+  updateCompanion(companion, canInput) {
+    if (!companion) return;
+    const emblemEl = document.getElementById('companion-emblem');
+    const compIcon =
+      companion.icon ||
+      (companion.element === 'fire' ? '🔥' : companion.element === 'ice' ? '❄' : '⚡');
+    if (emblemEl) {
+      emblemEl.textContent = compIcon;
+      emblemEl.style.borderColor = companion.palette?.accent || '#ffe08a';
+      emblemEl.style.background = `radial-gradient(circle, ${companion.palette?.primary || '#4a3518'}55 0%, #16101e 100%)`;
+    }
+
+    document.getElementById('companion-name').textContent = companion.name;
+    const elemBadge = document.getElementById('companion-element');
+    elemBadge.textContent = companion.elementLabel;
+    elemBadge.className = `element-badge element-${companion.element}`;
+
+    const compPct = Math.max(0, Math.min(100, (companion.rage / companion.maxRage) * 100));
+    const fillEl = document.getElementById('companion-rage-fill');
+    fillEl.style.width = `${compPct}%`;
+    fillEl.style.background = `linear-gradient(90deg, ${companion.palette?.primary || '#2e5cb8'}, ${companion.palette?.accent || '#67d4ff'})`;
+    document.getElementById('companion-rage-text').textContent = `${companion.rage} / ${companion.maxRage}`;
+
+    document.getElementById('comp-skill-icon').textContent = compIcon;
+    document.getElementById('comp-skill-name').textContent = `${companion.elementLabel} Linh`;
+
+    const compBtn = document.getElementById('btn-companion-skill');
+    compBtn.classList.remove('element-fire', 'element-ice', 'element-lightning');
+    compBtn.classList.add(`element-${companion.element}`);
+    if (companion.ultimateSkill) {
+      compBtn.title = `${companion.ultimateSkill.name} (Q) — ${companion.ultimateSkill.description}`;
+    }
+
+    const ready = canInput && companion.rage >= companion.maxRage;
+    const compCost = compBtn.querySelector('.skill-cost');
+    if (compCost) {
+      compCost.textContent =
+        companion.rage >= companion.maxRage ? 'SẴN SÀNG!' : `${companion.rage}/${companion.maxRage}`;
+    }
+
+    compBtn.classList.toggle('ready-pulse', ready);
+    compBtn.classList.toggle('insufficient-rage', companion.rage < companion.maxRage);
+    compBtn.disabled = !ready;
+
+    const switchBtn = document.getElementById('btn-switch-companion');
+    if (switchBtn) {
+      switchBtn.disabled = !canInput;
+    }
+  }
+
+  updateTarget(enemy, aliveCount, totalCount) {
+    document.getElementById('enemy-count').textContent = `Quái: ${aliveCount}/${totalCount}`;
+    const statusesEl = document.getElementById('target-statuses');
+    const bossWrap = document.getElementById('target-boss-rage-wrap');
+    const bossFill = document.getElementById('target-boss-rage-fill');
+    const bossText = document.getElementById('target-boss-rage-text');
+    const bossWarn = document.getElementById('target-boss-warning');
+
+    if (!enemy) {
+      document.getElementById('target-name').textContent = 'Đã hạ hết quái';
+      document.getElementById('target-level').textContent = '-';
+      document.getElementById('target-hp-fill').style.width = '0%';
+      document.getElementById('target-hp-text').textContent = '0 / 0';
+      if (bossWrap) bossWrap.classList.add('hidden');
+      if (bossWarn) bossWarn.classList.add('hidden');
+      this.renderStatusChips(statusesEl, []);
+      return;
+    }
+
+    document.getElementById('target-name').textContent = enemy.isBoss ? `👑 ${enemy.name}` : enemy.name;
+    document.getElementById('target-level').textContent = enemy.isBoss
+      ? `BOSS Lv.${enemy.level}`
+      : `Lv.${enemy.level}`;
+    const hpPct = Math.max(0, Math.min(100, (enemy.hp / enemy.maxHp) * 100));
+    document.getElementById('target-hp-fill').style.width = `${hpPct}%`;
+    document.getElementById('target-hp-text').textContent = `${enemy.hp} / ${enemy.maxHp}`;
+
+    if (bossWrap && bossFill && bossText && bossWarn) {
+      if (enemy.isBoss) {
+        const rageMax = enemy.maxRage || 100;
+        const rageVal = Math.max(0, Math.min(rageMax, enemy.rage || 0));
+        bossFill.style.width = `${(rageVal / rageMax) * 100}%`;
+        bossText.textContent = `NỘ BOSS ${rageVal} / ${rageMax}`;
+        bossWrap.classList.remove('hidden');
+        if (enemy.chargingSkill) {
+          bossWarn.textContent = `⚠ ${enemy.chargingSkill.chargeLabel} — SẮP TUNG TUYỆT KỸ!`;
+          bossWarn.classList.remove('hidden');
+        } else {
+          bossWarn.classList.add('hidden');
+        }
+      } else {
+        bossWrap.classList.add('hidden');
+        bossWarn.classList.add('hidden');
+      }
+    }
+
+    const chips = [];
+    if (enemy.elementMark && enemy.elementMark.duration > 0) {
+      const meta = ELEMENT_META[enemy.elementMark.element];
+      if (meta) {
+        chips.push({
+          type: `mark_${enemy.elementMark.element}`,
+          label: meta.markLabel,
+          duration: enemy.elementMark.duration,
+        });
+      }
+    }
+    if (Array.isArray(enemy.statuses)) {
+      chips.push(...enemy.statuses);
+    }
+    this.renderStatusChips(statusesEl, chips);
+  }
+
+  renderStatusChips(container, statuses) {
+    if (!container) return;
+    container.innerHTML = '';
+    for (const s of statuses) {
+      if (s.duration <= 0) continue;
+      const chip = document.createElement('span');
+      chip.className = `status-chip status-${s.type}`;
+      const icon = STATUS_ICONS[s.type] || '✦';
+      chip.textContent = `${icon} ${s.label} ${s.duration}`;
+      container.appendChild(chip);
+    }
+  }
+
+  updateStageHeader(stage, turn, battleState) {
+    if (stage) {
+      document.getElementById('stage-name').textContent = stage.name;
+    }
+    const turnEl = document.getElementById('turn-counter');
+    if (turnEl) {
+      turnEl.textContent = `Lượt ${Math.max(1, turn || 1)}`;
+    }
+    const badge = document.getElementById('battle-state-badge');
+    if (badge) {
+      const info = STATE_LABELS[battleState] || { text: String(battleState), cls: 'waiting' };
+      badge.textContent = info.text;
+      badge.className = `state-badge ${info.cls}`;
+    }
+  }
+
+  updateManifestStatus(summary) {
+    const selectEl = document.getElementById('manifest-status-select');
+    const hudEl = document.getElementById('manifest-status-hud');
+
+    if (!summary.manifestLoaded) {
+      if (selectEl) selectEl.textContent = 'Chưa đọc được manifest.json — Fallback Canvas';
+      if (hudEl) hudEl.textContent = 'Fallback Canvas';
+      return;
+    }
+
+    if (selectEl) {
+      selectEl.textContent = `Manifest: ${summary.loaded}/${summary.total} ảnh thật • ${summary.fallback} Fallback Canvas`;
+    }
+    if (hudEl) {
+      hudEl.textContent = `Asset: ${summary.loaded}/${summary.total}`;
+    }
+  }
+
+  setTicker(text) {
+    if (this.tickerEl) this.tickerEl.textContent = text;
+  }
+
+  flashButton(selector) {
+    const el = document.querySelector(selector);
+    if (!el) return;
+    el.classList.remove('active-flash');
+    void el.offsetWidth;
+    el.classList.add('active-flash');
+    window.setTimeout(() => el.classList.remove('active-flash'), 180);
+  }
+
+  updateQteHintActive(isQteActive) {
+    const el = document.getElementById('btn-qte-hint');
+    if (el) {
+      el.classList.toggle('qte-live', Boolean(isQteActive));
+    }
+  }
+
+  updateAudioButton(muted) {
+    const el = document.getElementById('btn-toggle-audio');
+    if (el) {
+      el.textContent = muted ? '🔇' : '🔊';
+      el.title = muted ? 'Bật âm thanh' : 'Tắt âm thanh';
+    }
+  }
+
+  updateHudGold(gold) {
+    const el = document.getElementById('hero-gold-pill');
+    if (el) {
+      el.textContent = `💰 ${Math.max(0, Math.floor(gold || 0))}`;
+    }
+  }
+
+  updateSelectProgress({ progress, currentStageNumber, totalStages }) {
+    const lvEl = document.getElementById('select-hero-level');
+    const expEl = document.getElementById('select-exp-text');
+    const goldEl = document.getElementById('select-gold-text');
+    const stageEl = document.getElementById('select-stage-progress');
+    const enterBtn = document.getElementById('btn-enter-battle');
+
+    const needed = getExpToNextLevel(progress.level);
+    if (lvEl) lvEl.textContent = `Lv.${progress.level}`;
+    if (expEl) {
+      expEl.textContent =
+        progress.level >= PROGRESSION_CONFIG.maxLevel
+          ? 'EXP TỐI ĐA'
+          : `EXP ${progress.exp} / ${needed}`;
+    }
+    if (goldEl) goldEl.textContent = `💰 ${progress.gold} Vàng`;
+    if (stageEl) stageEl.textContent = `Ải mở: ${progress.highestUnlockedStage} / ${totalStages}`;
+    if (enterBtn) {
+      const targetStage = Math.min(
+        progress.highestUnlockedStage || 1,
+        Math.max(1, currentStageNumber || 1)
+      );
+      enterBtn.textContent = targetStage === 5 ? '👑 VÀO ẢI 5 (BOSS)' : `⚔ VÀO ẢI ${targetStage}`;
+    }
+  }
+
+  isAnyModalOpen() {
+    return [this.resultModalEl, this.stageMapModalEl, this.upgradeModalEl, this.resetModalEl].some(
+      (el) => el && !el.classList.contains('hidden')
+    );
+  }
+
+  showResultModal({
+    outcome,
+    stage,
+    stats,
+    progress,
+    rewardReport,
+    hasNextStage,
+    onRetry,
+    onNextStage,
+    onOpenUpgrade,
+    onOpenStageMap,
+    onChangeClass,
+  }) {
+    if (!this.resultModalEl) return;
+    const isVictory = outcome === 'VICTORY';
+
+    const titleEl = document.getElementById('result-title');
+    titleEl.textContent = isVictory
+      ? stage.isBossStage
+        ? 'HẠ GỤC MA VƯƠNG!'
+        : 'CHIẾN THẮNG!'
+      : 'THẤT BẠI';
+    titleEl.className = `result-title ${isVictory ? 'victory' : 'defeat'}`;
+
+    document.getElementById('result-subtitle').textContent = isVictory
+      ? `Bạn đã chinh phục ${stage.name}`
+      : `Bạn đã gục ngã tại ${stage.name}`;
+
+    document.getElementById('result-turns').textContent = `${stats.turns} lượt`;
+    document.getElementById('result-damage').textContent = String(stats.totalDamage);
+    document.getElementById('result-crits').textContent = String(stats.crits);
+    const qtePerfectEl = document.getElementById('result-qte-perfects');
+    if (qtePerfectEl) {
+      qtePerfectEl.textContent = String(stats.qtePerfects || 0);
+    }
+
+    const rewardBox = document.getElementById('result-reward-row');
+    const summaryEl = document.getElementById('result-reward-summary');
+    const expLabelEl = document.getElementById('result-exp-label');
+    const expFillEl = document.getElementById('result-exp-fill');
+    const expNumbersEl = document.getElementById('result-exp-numbers');
+    const levelupEl = document.getElementById('result-levelup-banner');
+    const unlockEl = document.getElementById('result-unlock-banner');
+
+    if (isVictory && rewardReport && progress && rewardBox) {
+      const needed = getExpToNextLevel(progress.level);
+      const expPct =
+        progress.level >= PROGRESSION_CONFIG.maxLevel || needed <= 0
+          ? 100
+          : Math.max(0, Math.min(100, (progress.exp / needed) * 100));
+
+      if (summaryEl) {
+        summaryEl.textContent = `Nhận thưởng: +${rewardReport.goldGained} Vàng • +${rewardReport.expGained} EXP (Hiện có: ${progress.gold} Vàng)`;
+      }
+      if (expLabelEl) expLabelEl.textContent = `Lv.${progress.level}`;
+      if (expFillEl) expFillEl.style.width = `${expPct}%`;
+      if (expNumbersEl) {
+        expNumbersEl.textContent =
+          progress.level >= PROGRESSION_CONFIG.maxLevel ? 'MAX' : `${progress.exp} / ${needed}`;
+      }
+
+      if (levelupEl) {
+        if (rewardReport.levelsGained > 0) {
+          const g = rewardReport.statGains;
+          levelupEl.textContent = `🎉 LÊN CẤP! Lv.${rewardReport.prevLevel} → Lv.${rewardReport.newLevel} (+${g.maxHp} HP • +${g.atk} Công • +${g.def} Thủ)`;
+          levelupEl.classList.remove('hidden');
+        } else {
+          levelupEl.classList.add('hidden');
+        }
+      }
+
+      if (unlockEl) {
+        if (rewardReport.newlyUnlockedStageNumber) {
+          unlockEl.textContent = `🔓 Đã mở khóa Ải ${rewardReport.newlyUnlockedStageNumber}!`;
+          unlockEl.classList.remove('hidden');
+        } else if (stage.isBossStage) {
+          unlockEl.textContent = '👑 Chúc mừng! Bạn đã chinh phục toàn bộ 5 ải Thần Khúc Remake!';
+          unlockEl.classList.remove('hidden');
+        } else {
+          unlockEl.classList.add('hidden');
+        }
+      }
+
+      rewardBox.classList.remove('hidden');
+    } else if (rewardBox) {
+      rewardBox.classList.add('hidden');
+    }
+
+    const nextBtn = document.getElementById('btn-result-next');
+    const upgradeBtn = document.getElementById('btn-result-upgrade');
+    const mapBtn = document.getElementById('btn-result-stage-map');
+    const retryBtn = document.getElementById('btn-result-retry');
+    const changeBtn = document.getElementById('btn-result-change-class');
+
+    nextBtn.classList.toggle('hidden', !(isVictory && hasNextStage));
+    nextBtn.onclick = () => {
+      this.hideResultModal();
+      onNextStage();
+    };
+    if (upgradeBtn) {
+      upgradeBtn.onclick = () => {
+        if (onOpenUpgrade) onOpenUpgrade();
+      };
+    }
+    if (mapBtn) {
+      mapBtn.onclick = () => {
+        this.hideResultModal();
+        if (onOpenStageMap) onOpenStageMap();
+      };
+    }
+    retryBtn.onclick = () => {
+      this.hideResultModal();
+      onRetry();
+    };
+    changeBtn.onclick = () => {
+      this.hideResultModal();
+      onChangeClass();
+    };
+
+    this.resultModalEl.classList.remove('hidden');
+  }
+
+  hideResultModal() {
+    if (this.resultModalEl) {
+      this.resultModalEl.classList.add('hidden');
+    }
+  }
+
+  showStageMapModal({
+    stages,
+    progress,
+    currentStageNumber,
+    onSelectStage,
+    onOpenUpgrade,
+    onChangeClass,
+    onRequestReset,
+    onClose,
+  }) {
+    if (!this.stageMapModalEl) return;
+    const grid = document.getElementById('stage-map-grid');
+    const heroPill = document.getElementById('stage-map-hero-pill');
+    const goldPill = document.getElementById('stage-map-gold-pill');
+
+    if (heroPill) heroPill.textContent = `Lv.${progress.level}`;
+    if (goldPill) goldPill.textContent = `💰 ${progress.gold} Vàng`;
+
+    if (grid) {
+      grid.innerHTML = '';
+      for (const stage of stages) {
+        const unlocked = stage.number <= (progress.highestUnlockedStage || 1);
+        const cleared =
+          Array.isArray(progress.clearedStages) && progress.clearedStages.includes(stage.number);
+        const isCurrent = stage.number === currentStageNumber;
+
+        const card = document.createElement('div');
+        card.className = [
+          'stage-map-card',
+          unlocked ? '' : 'locked',
+          cleared ? 'cleared' : '',
+          stage.isBossStage ? 'boss-card' : '',
+          isCurrent && unlocked ? 'current' : '',
+        ]
+          .filter(Boolean)
+          .join(' ');
+
+        const stateTagClass = cleared ? 'cleared' : unlocked ? 'open' : 'locked';
+        const stateTagLabel = cleared ? 'ĐÃ THẮNG' : unlocked ? 'ĐÃ MỞ' : 'KHÓA';
+        const shortName = stage.name.replace(/^Ải \d+:\s*/i, '');
+        const btnLabel = !unlocked
+          ? `Cần thắng Ải ${stage.number - 1}`
+          : cleared
+            ? `Đánh lại (+${stage.rewards.gold}V)`
+            : stage.isBossStage
+              ? '👑 Khiêu chiến Boss'
+              : '⚔ Vào chiến đấu';
+
+        card.innerHTML = `
+          <div>
+            <div class="stage-map-top">
+              <span class="stage-num-badge">${stage.isBossStage ? `👑 ẢI ${stage.number}` : `ẢI ${stage.number}`}</span>
+              <span class="stage-state-tag ${stateTagClass}">${stateTagLabel}</span>
+            </div>
+            <div class="stage-map-name" style="margin-top:8px;">${shortName}</div>
+            <div class="stage-map-sub">${stage.subtitle}</div>
+          </div>
+          <div class="stage-map-meta">
+            <span>Khuyến nghị: <strong>Lv.${stage.recommendedLevel || stage.number}</strong></span>
+            <span>Thưởng: <strong>${stage.rewards.gold}V • ${stage.rewards.exp} EXP</strong></span>
+            <span>${stage.isBossStage ? 'Boss + 2 Hộ vệ' : `${stage.enemies.length} Quái vật`}</span>
+          </div>
+          <button class="stage-map-btn" type="button" ${unlocked ? '' : 'disabled'}>${btnLabel}</button>
+        `;
+
+        const btn = card.querySelector('.stage-map-btn');
+        if (btn && unlocked) {
+          btn.addEventListener('click', () => {
+            this.hideStageMapModal();
+            if (onSelectStage) onSelectStage(stage.number);
+          });
+        }
+        grid.appendChild(card);
+      }
+    }
+
+    document.getElementById('btn-stage-map-close').onclick = () => {
+      this.hideStageMapModal();
+      if (onClose) onClose();
+    };
+    document.getElementById('btn-stage-map-upgrade').onclick = () => {
+      if (onOpenUpgrade) onOpenUpgrade();
+    };
+    document.getElementById('btn-stage-map-change-class').onclick = () => {
+      this.hideStageMapModal();
+      if (onChangeClass) onChangeClass();
+    };
+    document.getElementById('btn-stage-map-reset').onclick = () => {
+      if (onRequestReset) onRequestReset();
+    };
+
+    this.stageMapModalEl.classList.remove('hidden');
+  }
+
+  hideStageMapModal() {
+    if (this.stageMapModalEl) {
+      this.stageMapModalEl.classList.add('hidden');
+    }
+  }
+
+  showUpgradeModal({
+    classData,
+    progress,
+    effectiveStats,
+    feedbackText = '',
+    feedbackIsError = false,
+    flashedId = null,
+    onBuyUpgrade,
+    onClose,
+  }) {
+    if (!this.upgradeModalEl) return;
+
+    const heroBadge = document.getElementById('upgrade-hero-badge');
+    const goldVal = document.getElementById('upgrade-gold-value');
+    const statsStrip = document.getElementById('upgrade-stats-strip');
+    const grid = document.getElementById('upgrade-cards-grid');
+    const feedbackEl = document.getElementById('upgrade-feedback');
+
+    if (heroBadge) heroBadge.textContent = `${classData.name} Lv.${effectiveStats.level}`;
+    if (goldVal) goldVal.textContent = `💰 ${progress.gold} Vàng`;
+
+    if (statsStrip) {
+      const skillBonusPct = effectiveStats.bonuses.skillPct || 0;
+      statsStrip.innerHTML = `
+        <div class="upgrade-stat-box">
+          <span class="upgrade-stat-label">HP tối đa</span>
+          <span class="upgrade-stat-val">${effectiveStats.maxHp}</span>
+        </div>
+        <div class="upgrade-stat-box">
+          <span class="upgrade-stat-label">Công kích</span>
+          <span class="upgrade-stat-val">${effectiveStats.atk}</span>
+        </div>
+        <div class="upgrade-stat-box">
+          <span class="upgrade-stat-label">Phòng thủ</span>
+          <span class="upgrade-stat-val">${effectiveStats.def}</span>
+        </div>
+        <div class="upgrade-stat-box">
+          <span class="upgrade-stat-label">Tỉ lệ Bạo</span>
+          <span class="upgrade-stat-val">${Math.round(effectiveStats.critRate * 100)}%</span>
+        </div>
+        <div class="upgrade-stat-box">
+          <span class="upgrade-stat-label">Kỹ năng &amp; AL</span>
+          <span class="upgrade-stat-val">+${skillBonusPct}%</span>
+        </div>
+      `;
+    }
+
+    if (grid) {
+      grid.innerHTML = '';
+      for (const cfg of UPGRADE_LIST) {
+        const curLv = (progress.upgrades && progress.upgrades[cfg.id]) || 0;
+        const nextCost = getUpgradeCost(cfg.id, curLv);
+        const isMax = curLv >= cfg.maxLevel || nextCost === null;
+        const canAfford = !isMax && progress.gold >= nextCost;
+
+        let currentText = '';
+        let nextText = '';
+        if (cfg.id === 'weapon') {
+          currentText = `Hiện tại: +${curLv * cfg.atkPerLevel} Công • +${(curLv * cfg.critRatePerLevel * 100).toFixed(1)}% Bạo`;
+          nextText = isMax
+            ? 'Đã đạt cấp cường hóa tối đa!'
+            : `Cấp kế: +${cfg.atkPerLevel} Công • +${(cfg.critRatePerLevel * 100).toFixed(1)}% Bạo`;
+        } else if (cfg.id === 'armor') {
+          currentText = `Hiện tại: +${curLv * cfg.hpPerLevel} HP • +${curLv * cfg.defPerLevel} Thủ`;
+          nextText = isMax
+            ? 'Đã đạt cấp cường hóa tối đa!'
+            : `Cấp kế: +${cfg.hpPerLevel} HP • +${cfg.defPerLevel} Thủ`;
+        } else {
+          currentText = `Hiện tại: +${Math.round(curLv * cfg.skillMultPerLevel * 100)}% sát thương Kỹ năng & AL`;
+          nextText = isMax
+            ? 'Đã đạt cấp cường hóa tối đa!'
+            : `Cấp kế: +${Math.round(cfg.skillMultPerLevel * 100)}% sát thương Kỹ năng & AL`;
+        }
+
+        const card = document.createElement('div');
+        card.className = `upgrade-card${flashedId === cfg.id ? ' upgraded-flash' : ''}`;
+        card.dataset.upgradeId = cfg.id;
+        card.innerHTML = `
+          <div class="upgrade-card-head">
+            <div class="upgrade-icon">${cfg.icon}</div>
+            <div style="flex:1; min-width:0;">
+              <div class="upgrade-title-row">
+                <span class="upgrade-name">${cfg.name}</span>
+                <span class="upgrade-lv-badge">Cấp ${curLv}/${cfg.maxLevel}</span>
+              </div>
+              <div class="upgrade-desc">${cfg.desc}</div>
+            </div>
+          </div>
+          <div class="upgrade-bonus-box">
+            <div class="upgrade-bonus-current">${currentText}</div>
+            <div class="upgrade-bonus-next">${nextText}</div>
+          </div>
+          <button class="btn-upgrade-buy" type="button" ${canAfford ? '' : 'disabled'}>
+            ${isMax ? 'ĐÃ TỐI ĐA' : canAfford ? `Cường hóa — 💰 ${nextCost} Vàng` : `Thiếu Vàng (cần ${nextCost}V)`}
+          </button>
+        `;
+
+        const btn = card.querySelector('.btn-upgrade-buy');
+        if (btn && !isMax) {
+          btn.addEventListener('click', () => {
+            if (onBuyUpgrade) onBuyUpgrade(cfg.id);
+          });
+        }
+        grid.appendChild(card);
+      }
+    }
+
+    if (feedbackEl) {
+      feedbackEl.textContent =
+        feedbackText ||
+        `Mỗi cấp nâng cấp có hiệu lực ngay lập tức (tối đa cấp ${UPGRADE_CONFIG.weapon.maxLevel}).`;
+      feedbackEl.className = `upgrade-feedback${feedbackIsError ? ' error' : ''}`;
+    }
+
+    const closeHandler = () => {
+      this.hideUpgradeModal();
+      if (onClose) onClose();
+    };
+    document.getElementById('btn-upgrade-close').onclick = closeHandler;
+    document.getElementById('btn-upgrade-done').onclick = closeHandler;
+
+    this.upgradeModalEl.classList.remove('hidden');
+  }
+
+  hideUpgradeModal() {
+    if (this.upgradeModalEl) {
+      this.upgradeModalEl.classList.add('hidden');
+    }
+  }
+
+  showResetConfirmModal({ onConfirm, onCancel }) {
+    if (!this.resetModalEl) return;
+    document.getElementById('btn-reset-cancel').onclick = () => {
+      this.hideResetConfirmModal();
+      if (onCancel) onCancel();
+    };
+    document.getElementById('btn-reset-confirm').onclick = () => {
+      this.hideResetConfirmModal();
+      if (onConfirm) onConfirm();
+    };
+    this.resetModalEl.classList.remove('hidden');
+  }
+
+  hideResetConfirmModal() {
+    if (this.resetModalEl) {
+      this.resetModalEl.classList.add('hidden');
+    }
+  }
+}

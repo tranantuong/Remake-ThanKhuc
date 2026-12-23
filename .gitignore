@@ -1,0 +1,7 @@
+.agents/
+GEMINI.md
+plan.md
+play.bat
+*_backup.*
+.DS_Store
+Thumbs.db

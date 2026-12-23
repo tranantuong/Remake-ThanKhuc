@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Thần Khúc Remake — 2.5D Turn-Based QTE RPG</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    rel="stylesheet"
+    href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&family=Playfair+Display:wght@700;800&subset=vietnamese&display=swap"
+  />
+  <link
+    rel="icon"
+    type="image/svg+xml"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23ffe082'/%3E%3Cstop offset='1' stop-color='%23a66f1f'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='12' fill='%2316111c' stroke='url(%23g)' stroke-width='4'/%3E%3Cpath d='M32 10 L40 28 L54 32 L40 36 L32 54 L24 36 L10 32 L24 28 Z' fill='url(%23g)'/%3E%3C/svg%3E"
+  />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="viewport">
+    <div id="game-stage">
+      <canvas id="battle-canvas" width="1280" height="720"></canvas>
+
+      <!-- Class Selection Screen -->
+      <section id="class-select-screen" aria-label="Chọn Hệ Nhân Vật">
+        <div class="select-backdrop"></div>
+        <div class="select-content">
+          <header class="select-header">
+            <div class="crest-line">
+              <span class="ornament"></span>
+              <span class="crest-kicker">WEBGAME CỔ ĐIỂN 2.5D • TURN-BASED QTE RPG</span>
+              <span class="ornament"></span>
+            </div>
+            <h1 class="game-title">THẦN KHÚC REMAKE</h1>
+            <p class="game-subtitle">Chọn anh hùng &amp; Anh Linh, cường hóa trang bị và chinh phục 5 ải Ma Vương</p>
+          </header>
+
+          <div class="select-progress-bar" aria-label="Tiến độ hiện tại">
+            <div class="select-prog-group">
+              <span id="select-hero-level" class="prog-pill level">Lv.1</span>
+              <span id="select-exp-text" class="prog-pill exp">EXP 0 / 100</span>
+              <span id="select-gold-text" class="prog-pill gold">💰 0 Vàng</span>
+              <span id="select-stage-progress" class="prog-pill stage">Ải mở: 1 / 5</span>
+            </div>
+            <div class="select-prog-actions">
+              <button id="btn-open-upgrade-select" class="btn-mini-bronze" type="button">⚒ Cường Hóa</button>
+              <button id="btn-reset-save-select" class="btn-mini-bronze danger" type="button">↺ Reset Save</button>
+            </div>
+          </div>
+
+          <div id="class-cards" class="class-cards"></div>
+
+          <div class="companion-select-section" aria-label="Chọn Anh Linh đồng hành">
+            <div class="companion-select-header">
+              <span class="companion-select-title">ANH LINH ĐỒNG HÀNH</span>
+              <span class="companion-select-hint">Tự động hỗ trợ áp Ấn Nguyên Tố • Đủ 100 Nộ bấm Q tung Tuyệt Kỹ diện rộng</span>
+            </div>
+            <div id="companion-cards" class="companion-cards"></div>
+          </div>
+
+          <footer class="select-footer">
+            <div class="select-footer-actions">
+              <button id="btn-open-stage-map-select" class="btn-secondary-bronze footer-map-btn" type="button">
+                🗺 Bản Đồ 5 Ải
+              </button>
+              <button id="btn-enter-battle" class="btn-primary-gold" type="button">
+                ⚔ VÀO ẢI 1
+              </button>
+            </div>
+            <div id="manifest-status-select" class="manifest-pill">
+              Đang nạp assets/manifest.json...
+            </div>
+          </footer>
+        </div>
+      </section>
+
+      <!-- Battle HUD (Classic Bronze-Gold & Obsidian) -->
+      <section id="battle-hud" class="hidden" aria-label="Giao Diện Chiến Đấu">
+        <!-- Top Bar -->
+        <div class="hud-top">
+          <!-- Top-Left: Hero & Companion -->
+          <div class="hud-top-left">
+            <div class="unit-frame hero-frame">
+              <div id="hero-emblem" class="unit-emblem">⚔</div>
+              <div class="unit-info">
+                <div class="unit-name-row">
+                  <span id="hero-name" class="unit-name">Chiến Sĩ</span>
+                  <div class="hero-badges-row">
+                    <span id="hero-gold-pill" class="hero-gold-pill">💰 0</span>
+                    <span id="hero-level" class="unit-level">Lv.1</span>
+                  </div>
+                </div>
+                <div class="bar-track hp-track">
+                  <div id="hero-hp-fill" class="bar-fill hp-fill" style="width: 100%"></div>
+                  <span id="hero-hp-text" class="bar-text">1450 / 1450</span>
+                </div>
+                <div class="bar-track rage-track">
+                  <div id="hero-rage-fill" class="bar-fill rage-fill" style="width: 30%"></div>
+                  <span id="hero-rage-text" class="bar-text">NỘ 30 / 100</span>
+                </div>
+                <div id="hero-statuses" class="status-chips"></div>
+              </div>
+            </div>
+
+            <div class="unit-frame companion-frame">
+              <div id="companion-emblem" class="unit-emblem small">🔥</div>
+              <div class="unit-info">
+                <div class="unit-name-row">
+                  <span id="companion-name" class="unit-name small">Hỏa Linh Ignis</span>
+                  <div class="comp-meta-actions">
+                    <span id="companion-element" class="element-badge">Hỏa</span>
+                    <button id="btn-switch-companion" class="btn-switch-comp" type="button" title="Đổi nhanh Anh Linh">⇄ Đổi</button>
+                  </div>
+                </div>
+                <div class="bar-track comp-rage-track">
+                  <div id="companion-rage-fill" class="bar-fill comp-rage-fill" style="width: 60%"></div>
+                  <span id="companion-rage-text" class="bar-text small">60 / 100</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Top-Center: Stage Banner -->
+          <div class="hud-top-center">
+            <div class="stage-banner">
+              <div id="stage-name" class="stage-name">Ải 1: Rừng Ánh Sáng</div>
+              <div class="stage-meta">
+                <span id="turn-counter" class="turn-badge">Lượt 1</span>
+                <span id="battle-state-badge" class="state-badge">SẴN SÀNG</span>
+                <span id="manifest-status-hud" class="manifest-mini">Asset: 0/12</span>
+                <button id="btn-open-stage-map-hud" class="btn-mini-bronze" type="button" title="Mở Bản đồ 5 ải">🗺 Bản Đồ</button>
+                <button id="btn-toggle-audio" class="btn-mini-bronze" type="button" title="Bật / Tắt âm thanh">🔊</button>
+                <button id="btn-change-class" class="btn-mini-bronze" type="button">Đổi Class</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Top-Right: Selected Enemy Target -->
+          <div class="hud-top-right">
+            <div class="unit-frame enemy-frame">
+              <div class="unit-info">
+                <div class="unit-name-row">
+                  <span id="target-name" class="unit-name">Yêu Tinh Đột Kích</span>
+                  <span id="target-level" class="unit-level enemy">Lv.1</span>
+                </div>
+                <div class="bar-track hp-track">
+                  <div id="target-hp-fill" class="bar-fill hp-fill" style="width: 100%"></div>
+                  <span id="target-hp-text" class="bar-text">520 / 520</span>
+                </div>
+                <div id="target-boss-rage-wrap" class="boss-rage-wrap hidden">
+                  <div class="bar-track boss-rage-track">
+                    <div id="target-boss-rage-fill" class="bar-fill boss-rage-fill" style="width: 50%"></div>
+                    <span id="target-boss-rage-text" class="bar-text small">NỘ BOSS 50 / 100</span>
+                  </div>
+                  <div id="target-boss-warning" class="boss-warning-banner hidden">
+                    ⚠ TỤ LỰC: HỦY DIỆT MA GIỚI — SẮP TUNG TUYỆT KỸ!
+                  </div>
+                </div>
+                <div class="enemy-meta-row">
+                  <span>Mục tiêu hiện tại</span>
+                  <span id="enemy-count" class="enemy-count">Quái: 3/3</span>
+                </div>
+                <div id="target-statuses" class="status-chips"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Center-Bottom: QTE Container -->
+        <div id="qte-container" class="hidden" aria-hidden="true">
+          <div id="qte-label" class="qte-label">CANH THỜI GIAN — SPACE / CLICK</div>
+          <div class="qte-track">
+            <div id="qte-zone-good" class="qte-zone-good"></div>
+            <div id="qte-zone-perfect" class="qte-zone-perfect"></div>
+            <div id="qte-marker" class="qte-marker"></div>
+          </div>
+          <div id="qte-feedback" class="qte-feedback" aria-live="polite"></div>
+        </div>
+
+        <!-- Combat Log Ticker -->
+        <div id="battle-ticker" class="battle-ticker">
+          Chọn kỹ năng (1–6), Anh Linh (Q), hoặc click trực tiếp vào quái vật để đổi mục tiêu.
+        </div>
+
+        <!-- Bottom Action Bar -->
+        <footer class="hud-bottom">
+          <div class="action-bar-frame">
+            <!-- Rage Orb -->
+            <div class="rage-orb-wrapper" title="Thanh Nộ hiện tại">
+              <div class="rage-orb">
+                <div id="rage-orb-liquid" class="rage-orb-liquid" style="height: 30%"></div>
+                <div class="rage-orb-glass"></div>
+                <span id="rage-orb-value" class="rage-orb-value">30</span>
+              </div>
+              <span class="rage-orb-caption">NỘ</span>
+            </div>
+
+            <!-- 6 Skill Slots -->
+            <div id="skill-bar" class="skill-bar"></div>
+
+            <!-- Divider -->
+            <div class="bar-divider"></div>
+
+            <!-- Companion Skill Slot (Q) -->
+            <button id="btn-companion-skill" class="skill-slot companion-slot" type="button" title="Tuyệt kỹ Anh Linh (Q)">
+              <span class="hotkey-badge">Q</span>
+              <span id="comp-skill-icon" class="skill-icon">🔥</span>
+              <span id="comp-skill-name" class="skill-name">Anh Linh</span>
+              <span class="skill-cost comp">60/100</span>
+            </button>
+
+            <!-- Space QTE Keycap Hint -->
+            <button id="btn-qte-hint" class="qte-hint-card" type="button" title="Phím kích hoạt QTE">
+              <span class="keycap">SPACE</span>
+              <span class="hint-text">QTE</span>
+              <span class="hint-sub">+35% Sát thương</span>
+            </button>
+          </div>
+        </footer>
+      </section>
+
+      <!-- Battle Result Modal -->
+      <div id="battle-result-modal" class="result-modal hidden" role="dialog" aria-modal="true" aria-labelledby="result-title">
+        <div class="result-card">
+          <div id="result-title" class="result-title victory">CHIẾN THẮNG!</div>
+          <p id="result-subtitle" class="result-subtitle">Bạn đã chinh phục Ải 1: Rừng Ánh Sáng</p>
+          <div class="result-stats">
+            <div class="result-stat-item">
+              <span class="result-stat-label">Số lượt</span>
+              <strong id="result-turns" class="result-stat-value">1 lượt</strong>
+            </div>
+            <div class="result-stat-item">
+              <span class="result-stat-label">Tổng sát thương</span>
+              <strong id="result-damage" class="result-stat-value">0</strong>
+            </div>
+            <div class="result-stat-item">
+              <span class="result-stat-label">Bạo kích</span>
+              <strong id="result-crits" class="result-stat-value">0</strong>
+            </div>
+            <div class="result-stat-item">
+              <span class="result-stat-label">QTE Perfect</span>
+              <strong id="result-qte-perfects" class="result-stat-value">0</strong>
+            </div>
+          </div>
+          <div id="result-reward-row" class="result-reward-box hidden">
+            <div id="result-reward-summary" class="result-reward-summary"></div>
+            <div class="result-exp-row">
+              <span id="result-exp-label" class="result-exp-label">EXP</span>
+              <div class="result-exp-track">
+                <div id="result-exp-fill" class="result-exp-fill" style="width: 0%"></div>
+              </div>
+              <span id="result-exp-numbers" class="result-exp-numbers">0 / 100</span>
+            </div>
+            <div id="result-levelup-banner" class="result-levelup-banner hidden"></div>
+            <div id="result-unlock-banner" class="result-unlock-banner hidden"></div>
+          </div>
+          <div class="result-actions">
+            <button id="btn-result-next" class="btn-primary-gold small-btn" type="button">Ải tiếp theo</button>
+            <button id="btn-result-upgrade" class="btn-secondary-bronze gold-outline" type="button">⚒ Cửa hàng Cường hóa</button>
+            <button id="btn-result-stage-map" class="btn-secondary-bronze" type="button">🗺 Về chọn ải</button>
+            <button id="btn-result-retry" class="btn-secondary-bronze" type="button">Chơi lại</button>
+            <button id="btn-result-change-class" class="btn-secondary-bronze" type="button">Đổi Class</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 5-Stage Map Modal -->
+      <div id="stage-map-modal" class="result-modal hidden" role="dialog" aria-modal="true" aria-labelledby="stage-map-title">
+        <div class="panel-modal-card stage-map-card-shell">
+          <div class="panel-modal-header">
+            <div>
+              <h2 id="stage-map-title" class="panel-modal-title">🗺 BẢN ĐỒ VƯỢT ẢI • 5 ẢI</h2>
+              <p class="panel-modal-sub">Thắng ải để mở khóa ải mới — đánh lại ải cũ để cày Vàng &amp; EXP</p>
+            </div>
+            <div class="panel-modal-header-right">
+              <span id="stage-map-hero-pill" class="prog-pill level">Lv.1</span>
+              <span id="stage-map-gold-pill" class="prog-pill gold">💰 0 Vàng</span>
+              <button id="btn-stage-map-close" class="btn-modal-close" type="button" aria-label="Đóng">✕</button>
+            </div>
+          </div>
+          <div id="stage-map-grid" class="stage-map-grid"></div>
+          <div class="panel-modal-footer">
+            <button id="btn-stage-map-upgrade" class="btn-primary-gold small-btn" type="button">⚒ Cửa hàng Cường hóa</button>
+            <button id="btn-stage-map-change-class" class="btn-secondary-bronze" type="button">Đổi Class &amp; Anh Linh</button>
+            <button id="btn-stage-map-reset" class="btn-danger-bronze" type="button">↺ Chơi lại từ đầu (Reset Save)</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Enhancement / Upgrade Shop Modal -->
+      <div id="upgrade-modal" class="result-modal hidden" role="dialog" aria-modal="true" aria-labelledby="upgrade-title">
+        <div class="panel-modal-card upgrade-card-shell">
+          <div class="panel-modal-header">
+            <div>
+              <h2 id="upgrade-title" class="panel-modal-title">⚒ CỬA HÀNG CƯỜNG HÓA</h2>
+              <p class="panel-modal-sub">Dùng Vàng nâng cấp trang bị &amp; kỹ năng — áp dụng ngay và tự động lưu tiến độ</p>
+            </div>
+            <div class="panel-modal-header-right">
+              <span id="upgrade-hero-badge" class="prog-pill level">Chiến Sĩ Lv.1</span>
+              <span id="upgrade-gold-value" class="prog-pill gold">💰 0 Vàng</span>
+              <button id="btn-upgrade-close" class="btn-modal-close" type="button" aria-label="Đóng">✕</button>
+            </div>
+          </div>
+          <div id="upgrade-stats-strip" class="upgrade-stats-strip"></div>
+          <div id="upgrade-cards-grid" class="upgrade-cards-grid"></div>
+          <div class="panel-modal-footer between">
+            <span id="upgrade-feedback" class="upgrade-feedback">Chọn hạng mục để cường hóa bằng Vàng.</span>
+            <button id="btn-upgrade-done" class="btn-secondary-bronze" type="button">Đóng cửa hàng</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Reset Save Confirmation Modal -->
+      <div id="confirm-reset-modal" class="result-modal hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-reset-title">
+        <div class="result-card confirm-reset-card">
+          <div id="confirm-reset-title" class="confirm-reset-title">↺ CHƠI LẠI TỪ ĐẦU?</div>
+          <p class="result-subtitle">
+            Toàn bộ tiến độ gồm <strong>Cấp độ, EXP, Vàng, Ải đã mở khóa</strong> và <strong>Cấp cường hóa</strong> sẽ bị xóa khỏi trình duyệt.
+          </p>
+          <div class="result-actions">
+            <button id="btn-reset-cancel" class="btn-secondary-bronze" type="button">Hủy bỏ</button>
+            <button id="btn-reset-confirm" class="btn-danger-bronze solid" type="button">Xác nhận Reset Save</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>
