@@ -119,6 +119,7 @@ export function resolveElementalReaction(existingElement, incomingElement) {
 export const COMPANIONS = {
   solaris_ignis: {
     id: 'solaris_ignis',
+    spriteKey: 'fire_dragon',
     name: 'Hỏa Linh Ignis',
     element: 'fire',
     elementLabel: 'Hỏa',
@@ -165,6 +166,7 @@ export const COMPANIONS = {
 
   glacia_frost: {
     id: 'glacia_frost',
+    spriteKey: 'water_serpent',
     name: 'Băng Linh Glacia',
     element: 'ice',
     elementLabel: 'Băng',
@@ -211,6 +213,7 @@ export const COMPANIONS = {
 
   volt_zephyr: {
     id: 'volt_zephyr',
+    spriteKey: 'thunder_bird',
     name: 'Lôi Linh Zephyr',
     element: 'lightning',
     elementLabel: 'Lôi',

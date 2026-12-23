@@ -10,7 +10,7 @@ import {
   QTE_CONFIG,
   getClassSkills,
 } from '../data/skills.js';
-import { BATTLE_STATES, BattleStateMachine } from './stateMachine.js';
+import { BATTLE_STATES, BattleStateMachine, MELEE_PHASES } from './stateMachine.js';
 
 const EFFECT_COLORS = {
   shield: '#ffe082',
@@ -130,9 +130,144 @@ export class CombatEngine {
     this.timers.clear();
   }
 
+  resetEntityPosition(entity) {
+    if (!entity) return;
+    if (typeof entity.homeX === 'number') entity.x = entity.homeX;
+    if (typeof entity.homeY === 'number') entity.y = entity.homeY;
+    entity.isAttackingForeground = false;
+    entity.dashState = { phase: MELEE_PHASES.IDLE, afterimages: [] };
+  }
+
+  isMeleeAttack(entity, skill = null) {
+    if (!entity) return false;
+    if (skill && skill.targetType === 'self') return false;
+    const clipType = entity.spritePlayer?.getClip('attack')?.attackType;
+    const resolvedType = clipType || entity.attackType || 'ranged';
+    return resolvedType === 'melee';
+  }
+
+  getMeleeStopPoint(attacker, target) {
+    const baseOffset =
+      attacker.spritePlayer?.getClip('attack')?.meleeOffset ||
+      attacker.meleeOffset ||
+      120;
+    const avgScale = ((attacker.scale || 1) + (target.scale || 1)) * 0.5;
+    const scaledOffset = Math.round(baseOffset * avgScale);
+    const dir = attacker.facing === 'right' ? 1 : -1;
+    const stopX = clamp(target.x - dir * scaledOffset, 140, 1140);
+    const stopY = target.y + 4;
+    return { x: stopX, y: stopY };
+  }
+
+  executeEntityAttack({
+    attacker,
+    target,
+    animState = 'attack',
+    playOptions = {},
+    skill = null,
+    sid = this.sessionId,
+    onHitFrame,
+    onFinish,
+  }) {
+    const finishSafe = () => {
+      if (!this.isActiveSession(sid)) return;
+      if (typeof onFinish === 'function') onFinish();
+    };
+
+    if (!this.isMeleeAttack(attacker, skill) || !target) {
+      attacker.spritePlayer.play(animState, {
+        restart: true,
+        returnTo: 'idle',
+        ...playOptions,
+        onHitFrame,
+        onComplete: finishSafe,
+      });
+      return;
+    }
+
+    if (typeof attacker.homeX !== 'number') attacker.homeX = attacker.x;
+    if (typeof attacker.homeY !== 'number') attacker.homeY = attacker.y;
+    const { x: stopX, y: stopY } = this.getMeleeStopPoint(attacker, target);
+    const dashDir = attacker.facing === 'right' ? 1 : -1;
+
+    // Phase 1: Dash In (220ms ease-out) with dust + afterimages
+    attacker.isAttackingForeground = true;
+    this.emitDashDust(attacker.x, attacker.y, dashDir);
+    attacker.dashState = {
+      phase: MELEE_PHASES.DASH_IN,
+      fromX: attacker.x,
+      fromY: attacker.y,
+      toX: stopX,
+      toY: stopY,
+      elapsed: 0,
+      duration: 0.22,
+      ghostTimer: 0,
+      afterimages: [],
+      onArrive: () => {
+        if (!this.isActiveSession(sid)) return;
+        attacker.x = stopX;
+        attacker.y = stopY;
+        if (attacker.dashState) {
+          attacker.dashState.phase = MELEE_PHASES.ATTACK;
+          attacker.dashState.onArrive = null;
+        }
+
+        // Phase 2: Play attack sprite sheet right in front of target
+        attacker.spritePlayer.play(animState, {
+          restart: true,
+          returnTo: 'idle',
+          ...playOptions,
+          onHitFrame,
+          onComplete: () => {
+            if (!this.isActiveSession(sid)) return;
+            // Phase 3: Always hold briefly (80ms) then return to (homeX, homeY) over 220ms,
+            // even if the target died immediately on hitFrame.
+            this.schedule(() => {
+              if (!this.isActiveSession(sid)) return;
+              const prevGhosts = attacker.dashState?.afterimages || [];
+              attacker.dashState = {
+                phase: MELEE_PHASES.RETURN,
+                fromX: attacker.x,
+                fromY: attacker.y,
+                toX: attacker.homeX,
+                toY: attacker.homeY,
+                elapsed: 0,
+                duration: 0.22,
+                ghostTimer: 0,
+                afterimages: prevGhosts,
+                onArrive: () => {
+                  if (!this.isActiveSession(sid)) return;
+                  attacker.x = attacker.homeX;
+                  attacker.y = attacker.homeY;
+                  attacker.isAttackingForeground = false;
+                  attacker.dashState = {
+                    phase: MELEE_PHASES.IDLE,
+                    afterimages: attacker.dashState?.afterimages || [],
+                  };
+                  if (attacker.spritePlayer && attacker.hp > 0 && attacker.spritePlayer.currentAnim !== 'idle') {
+                    attacker.spritePlayer.play('idle', { restart: true });
+                  }
+                  finishSafe();
+                },
+              };
+            }, 80, sid);
+          },
+        });
+      },
+    };
+  }
+
   abort() {
     this.sessionId += 1;
     this.clearTimers();
+    this.resetEntityPosition(this.player);
+    for (const enemy of this.enemies || []) {
+      this.resetEntityPosition(enemy);
+    }
+    if (this.companion && this.player && typeof this.player.homeX === 'number') {
+      this.companion.x = this.player.homeX + (this.companion.followOffsetX ?? -112);
+      this.companion.y = this.player.homeY + (this.companion.followOffsetY ?? -18);
+    }
   }
 
   startBattle({ classData, stageData, player, companion, enemies }) {
@@ -151,8 +286,13 @@ export class CombatEngine {
     this.player.deathAnimDone = false;
     this.player.deathFade = 1;
     this.player.impactFlash = 0;
+    if (typeof this.player.homeX !== 'number') this.player.homeX = this.player.x;
+    if (typeof this.player.homeY !== 'number') this.player.homeY = this.player.y;
+    this.resetEntityPosition(this.player);
     this.companion.statuses = [];
     this.companion.impactFlash = 0;
+    this.companion.x = this.player.homeX + (this.companion.followOffsetX ?? -112);
+    this.companion.y = this.player.homeY + (this.companion.followOffsetY ?? -18);
     for (const enemy of this.enemies) {
       enemy.statuses = [];
       enemy.elementMark = null;
@@ -161,6 +301,9 @@ export class CombatEngine {
       enemy.deathAnimDone = false;
       enemy.deathFade = 1;
       enemy.impactFlash = 0;
+      if (typeof enemy.homeX !== 'number') enemy.homeX = enemy.x;
+      if (typeof enemy.homeY !== 'number') enemy.homeY = enemy.y;
+      this.resetEntityPosition(enemy);
       if (enemy.isBoss) {
         enemy.maxRage = enemy.maxRage || COMBAT_CONSTANTS.maxRage;
         enemy.rage = clamp(
@@ -519,9 +662,12 @@ export class CombatEngine {
       duration: 0.62,
     });
 
-    this.player.spritePlayer.play(animState, {
-      restart: true,
-      returnTo: 'idle',
+    this.executeEntityAttack({
+      attacker: this.player,
+      target: target || targets[0],
+      animState,
+      skill,
+      sid,
       onHitFrame: () => {
         if (!this.isActiveSession(sid)) return;
         let anyCrit = false;
@@ -626,12 +772,12 @@ export class CombatEngine {
         const summary = `${skill.name}${qteTag} gây tổng ${totalDealt} sát thương${anyCrit ? ' (BẠO KÍCH!)' : ''}${skill.rageGain > 0 ? ` • +${skill.rageGain} Nộ` : ''}${reactionSuffix}`;
         this.emitTicker(summary);
       },
-      onComplete: () => {
+      onFinish: () => {
         if (!this.isActiveSession(sid)) return;
         if (this.getAliveEnemies().length === 0) {
-          this.schedule(() => this.checkResult(sid), 420, sid);
+          this.schedule(() => this.checkResult(sid), 380, sid);
         } else {
-          this.schedule(() => this.runCompanionAction(sid), 260, sid);
+          this.schedule(() => this.runCompanionAction(sid), 240, sid);
         }
       },
     });
@@ -809,8 +955,8 @@ export class CombatEngine {
 
     this.emitTicker(`${comp.name} tung "${assist.name}" hỗ trợ lên ${target.name}!`);
     this.emitProjectile({
-      fromX: comp.x + 18,
-      fromY: comp.y - 72,
+      fromX: comp.x + 28,
+      fromY: comp.y - 108,
       toX: target.x,
       toY: target.y - 78,
       color: assist.vfxColor || comp.palette.primary,
@@ -1035,9 +1181,12 @@ export class CombatEngine {
         duration: 0.72,
       });
 
-      enemy.spritePlayer.play(getSkillAnimState(special), {
-        restart: true,
-        returnTo: 'idle',
+      this.executeEntityAttack({
+        attacker: enemy,
+        target: this.player,
+        animState: getSkillAnimState(special),
+        skill: special,
+        sid,
         onHitFrame: () => {
           if (!this.isActiveSession(sid)) return;
           const result = this.calculateDamage(enemy, this.player, special, {
@@ -1091,12 +1240,12 @@ export class CombatEngine {
           }
           this.emitHudSync();
         },
-        onComplete: () => {
+        onFinish: () => {
           if (!this.isActiveSession(sid)) return;
           tickDownStatuses(enemy, ['armor_break', 'superconduct']);
           this.tickDownElementMark(enemy);
           this.emitHudSync();
-          this.schedule(() => this.processEnemyQueue(queue, index + 1, sid), 340, sid);
+          this.schedule(() => this.processEnemyQueue(queue, index + 1, sid), 300, sid);
         },
       });
       return;
@@ -1149,9 +1298,12 @@ export class CombatEngine {
       duration: 0.56,
     });
 
-    enemy.spritePlayer.play(enemyAnimState, {
-      restart: true,
-      returnTo: 'idle',
+    this.executeEntityAttack({
+      attacker: enemy,
+      target: this.player,
+      animState: enemyAnimState,
+      skill: enemySkill,
+      sid,
       onHitFrame: () => {
         if (!this.isActiveSession(sid)) return;
         const result = this.calculateDamage(
@@ -1216,12 +1368,12 @@ export class CombatEngine {
 
         this.emitHudSync();
       },
-      onComplete: () => {
+      onFinish: () => {
         if (!this.isActiveSession(sid)) return;
         tickDownStatuses(enemy, ['armor_break', 'superconduct']);
         this.tickDownElementMark(enemy);
         this.emitHudSync();
-        this.schedule(() => this.processEnemyQueue(queue, index + 1, sid), 280, sid);
+        this.schedule(() => this.processEnemyQueue(queue, index + 1, sid), 260, sid);
       },
     });
   }
@@ -1442,6 +1594,12 @@ export class CombatEngine {
 
   emitSfx(eventName, payload = {}) {
     if (this.callbacks.onSfx) this.callbacks.onSfx(eventName, payload);
+  }
+
+  emitDashDust(x, y, dir = 1) {
+    if (this.callbacks.onDashDust) {
+      this.callbacks.onDashDust(x, y, dir);
+    }
   }
 
   emitProjectile(payload) {

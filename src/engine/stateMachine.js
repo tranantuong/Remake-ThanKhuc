@@ -1,3 +1,10 @@
+export const MELEE_PHASES = Object.freeze({
+  IDLE: 'idle',
+  DASH_IN: 'dash_in',
+  ATTACK: 'attack',
+  RETURN: 'return',
+});
+
 export const BATTLE_STATES = Object.freeze({
   INIT: 'INIT',
   TURN_START: 'TURN_START',

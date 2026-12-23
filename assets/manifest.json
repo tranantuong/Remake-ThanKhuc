@@ -30,7 +30,9 @@
         "hitFrame": 3,
         "anchorX": 0.43,
         "anchorY": 0.9,
-        "renderHeight": 343
+        "renderHeight": 343,
+        "attackType": "melee",
+        "meleeOffset": 128
       }
     },
     "mage": {
@@ -56,7 +58,8 @@
         "hitFrame": 4,
         "anchorX": 0.354,
         "anchorY": 0.9,
-        "renderHeight": 287
+        "renderHeight": 287,
+        "attackType": "ranged"
       }
     },
     "archer": {
@@ -82,7 +85,8 @@
         "hitFrame": 5,
         "anchorX": 0.31,
         "anchorY": 0.9,
-        "renderHeight": 300
+        "renderHeight": 300,
+        "attackType": "ranged"
       }
     }
   },
@@ -112,7 +116,9 @@
         "anchorX": 0.646,
         "anchorY": 0.9,
         "defaultFacing": "left",
-        "renderHeight": 261
+        "renderHeight": 261,
+        "attackType": "melee",
+        "meleeOffset": 112
       }
     },
     "skeleton_knight": {
@@ -140,7 +146,9 @@
         "anchorX": 0.422,
         "anchorY": 0.9,
         "defaultFacing": "left",
-        "renderHeight": 314
+        "renderHeight": 314,
+        "attackType": "melee",
+        "meleeOffset": 124
       }
     },
     "orc_shaman": {
@@ -168,7 +176,55 @@
         "anchorX": 0.513,
         "anchorY": 0.9,
         "defaultFacing": "left",
-        "renderHeight": 326
+        "renderHeight": 326,
+        "attackType": "ranged"
+      }
+    }
+  },
+  "companions": {
+    "fire_dragon": {
+      "idle": {
+        "src": "assets/spirits/fire_dragon.png",
+        "frameWidth": 512,
+        "frameHeight": 512,
+        "frameCount": 1,
+        "fps": 1,
+        "loop": true,
+        "hitFrame": -1,
+        "anchorX": 0.5,
+        "anchorY": 0.5,
+        "offsetY": -108,
+        "renderHeight": 158
+      }
+    },
+    "water_serpent": {
+      "idle": {
+        "src": "assets/spirits/water_shark.png",
+        "frameWidth": 512,
+        "frameHeight": 512,
+        "frameCount": 1,
+        "fps": 1,
+        "loop": true,
+        "hitFrame": -1,
+        "anchorX": 0.5,
+        "anchorY": 0.5,
+        "offsetY": -108,
+        "renderHeight": 152
+      }
+    },
+    "thunder_bird": {
+      "idle": {
+        "src": "assets/spirits/thunder_bird.png",
+        "frameWidth": 512,
+        "frameHeight": 512,
+        "frameCount": 1,
+        "fps": 1,
+        "loop": true,
+        "hitFrame": -1,
+        "anchorX": 0.5,
+        "anchorY": 0.5,
+        "offsetY": -108,
+        "renderHeight": 164
       }
     }
   },

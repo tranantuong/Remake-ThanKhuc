@@ -536,33 +536,27 @@ export class BattleRenderer {
     ctx.restore();
   }
 
-  // Layer 3: Wings & Rear Auras
+  // Layer 3: Wings & Rear Auras (skips foreground-dashing player/companion, drawn in Layer 4 instead)
   drawWingsAndAuras(ctx, state, time) {
-    if (state.companion) {
+    const heroForeground = Boolean(state.player && state.player.isAttackingForeground);
+
+    if (state.companion && !heroForeground) {
       const c = state.companion;
-      const hoverY = Math.sin(time * 3.1) * 8;
+      const bobY = Math.sin(time * ((Math.PI * 2) / 1.5) + (c.idlePhase || 0)) * 8;
       const isFull = c.rage >= c.maxRage;
-      this.drawElementalHalo(ctx, c.x, c.y - 68 + hoverY, (isFull ? 54 : 44) * c.scale, c.palette, time, isFull);
+      this.drawElementalHalo(
+        ctx,
+        c.x,
+        c.y - 108 * c.scale + bobY,
+        (isFull ? 58 : 48) * c.scale,
+        c.palette,
+        time,
+        isFull
+      );
     }
 
-    if (state.player) {
-      const p = state.player;
-      const motion = this.computeEntityMotion(p, time);
-      const wingX = p.x + motion.offsetX;
-      const wingY = p.y + motion.offsetY;
-
-      const drewSpriteWing =
-        state.wingsPlayer &&
-        state.wingsPlayer.draw(ctx, wingX, wingY, {
-          scale: p.scale * 0.96,
-          scaleX: 1 + Math.sin(time * 2.6) * 0.035,
-          scaleY: 1 + Math.cos(time * 2.6) * 0.015,
-          alpha: 0.96,
-        });
-
-      if (!drewSpriteWing) {
-        this.drawFallbackAngelWings(ctx, wingX - 10, wingY - 106 * p.scale, p.scale, p.palette, time);
-      }
+    if (state.player && !heroForeground) {
+      this.drawPlayerWings(ctx, state.player, state.wingsPlayer, time);
     }
 
     if (Array.isArray(state.enemies)) {
@@ -570,6 +564,26 @@ export class BattleRenderer {
         if (enemy.hp <= 0 || !enemy.isBoss) continue;
         this.drawBossAura(ctx, enemy, time);
       }
+    }
+  }
+
+  drawPlayerWings(ctx, player, wingsPlayer, time) {
+    if (!player) return;
+    const motion = this.computeEntityMotion(player, time);
+    const wingX = player.x + motion.offsetX;
+    const wingY = player.y + motion.offsetY;
+
+    const drewSpriteWing =
+      wingsPlayer &&
+      wingsPlayer.draw(ctx, wingX, wingY, {
+        scale: player.scale * 0.96,
+        scaleX: 1 + Math.sin(time * 2.6) * 0.035,
+        scaleY: 1 + Math.cos(time * 2.6) * 0.015,
+        alpha: 0.96,
+      });
+
+    if (!drewSpriteWing) {
+      this.drawFallbackAngelWings(ctx, wingX - 10, wingY - 106 * player.scale, player.scale, player.palette, time);
     }
   }
 
@@ -751,7 +765,11 @@ export class BattleRenderer {
 
     if (anim === 'attack') {
       const lunge = Math.sin(progress * Math.PI);
-      if (usingSheet) {
+      const inMeleeAttack = Boolean(entity.dashState && entity.dashState.phase === 'attack');
+      if (inMeleeAttack) {
+        offsetX = dir * lunge * 6;
+        offsetY = 0;
+      } else if (usingSheet) {
         offsetX = dir * lunge * (entity.isCompanion ? 20 : 18);
         offsetY = 0;
       } else {
@@ -799,9 +817,19 @@ export class BattleRenderer {
       const breathAmp = usingSheet ? 0.008 : 0.018;
       scaleY = 1 + breath * breathAmp;
       scaleX = 1 - breath * (breathAmp * 0.55);
-      if (entity.isCompanion) {
-        offsetY = Math.sin(time * 3.1 + phase) * 8;
-      }
+    }
+
+    // Subtle forward lean while dashing in for melee strike
+    if (entity.dashState && entity.dashState.phase === 'dash_in') {
+      rotation += dir * 0.04;
+    }
+
+    // Continuous rhythmic ~1.5s sine hovering (amplitude 8px) for spirit companion
+    if (entity.isCompanion) {
+      const phase = entity.idlePhase || 0;
+      const bobY = Math.sin(time * ((Math.PI * 2) / 1.5) + phase) * 8;
+      offsetY += bobY;
+      rotation += Math.sin(time * 2.1 + phase) * 0.03;
     }
 
     return { offsetX, offsetY, scaleX, scaleY, flash, castGlow, rotation, alpha };
@@ -818,10 +846,47 @@ export class BattleRenderer {
       }
     }
 
-    list.sort((a, b) => a.y - b.y);
+    const heroForeground = Boolean(state.player && state.player.isAttackingForeground);
+    const zRank = (e) => {
+      if (e.isAttackingForeground) return 2;
+      if (e.isCompanion && heroForeground) return 1.5;
+      return 0;
+    };
+    list.sort((a, b) => zRank(a) - zRank(b) || a.y - b.y);
 
     const overheadQueue = [];
     for (const entity of list) {
+      // Draw translucent afterimage trails behind dashing melee attacker
+      if (entity.dashState && Array.isArray(entity.dashState.afterimages) && entity.dashState.afterimages.length > 0) {
+        const flipX = entity.facing === 'left';
+        for (const ghost of entity.dashState.afterimages) {
+          if (ghost.alpha <= 0.02 || !entity.spritePlayer) continue;
+          entity.spritePlayer.draw(ctx, ghost.x, ghost.y, {
+            scale: entity.scale,
+            flipX,
+            alpha: ghost.alpha * 0.36,
+            filter: entity.activeSpriteFilter || null,
+          });
+        }
+      }
+
+      // Draw Player wings / Companion halo right behind foreground-dashing entities
+      if (entity.kind === 'player' && entity.isAttackingForeground) {
+        this.drawPlayerWings(ctx, entity, state.wingsPlayer, time);
+      } else if (entity.isCompanion && heroForeground) {
+        const bobY = Math.sin(time * ((Math.PI * 2) / 1.5) + (entity.idlePhase || 0)) * 8;
+        const isFull = entity.rage >= entity.maxRage;
+        this.drawElementalHalo(
+          ctx,
+          entity.x,
+          entity.y - 108 * entity.scale + bobY,
+          (isFull ? 58 : 48) * entity.scale,
+          entity.palette,
+          time,
+          isFull
+        );
+      }
+
       const coords = this.drawSingleEntity(ctx, entity, state, time);
       if (entity.hp > 0 || entity.isCompanion) {
         overheadQueue.push({ entity, coords });
@@ -852,7 +917,7 @@ export class BattleRenderer {
           font,
         });
       } else if (entity.isCompanion) {
-        const labelY = Math.round(coords.y - 134 * entity.scale);
+        const labelY = Math.max(152, Math.round(coords.y - 196 * entity.scale));
         this.drawCompactLabel(
           ctx,
           entity.name,

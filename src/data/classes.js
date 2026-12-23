@@ -14,10 +14,12 @@ export const BATTLE_FORMATION = {
     facing: 'right',
   },
   companion: {
-    x: 205,
-    y: 455,
-    scale: 0.78,
+    x: 243,
+    y: 512,
+    scale: 0.88,
     facing: 'right',
+    followOffsetX: -112,
+    followOffsetY: -18,
   },
   enemies: [
     { x: 790, y: 530, scale: 0.96, facing: 'left' },
@@ -37,6 +39,8 @@ export const CLASSES = {
       'Máu và giáp vượt trội, tiên phong chắn đòn và trừng phạt kẻ thù bằng những nhát chém đại kiếm cháy rực.',
     emblem: '⚔',
     spriteKey: 'knight',
+    attackType: 'melee',
+    meleeOffset: 128,
     wingsKey: 'angel_gold',
     defaultVfxKey: 'slash_fire',
     palette: {
@@ -162,6 +166,7 @@ export const CLASSES = {
       'Sở hữu sức mạnh nguyên tố áp đảo, điều khiển lôi đình, băng giá và hồi phục sinh lực cho toàn đội.',
     emblem: '✦',
     spriteKey: 'mage',
+    attackType: 'ranged',
     wingsKey: 'angel_gold',
     defaultVfxKey: 'thunder_strike',
     palette: {
@@ -287,6 +292,7 @@ export const CLASSES = {
       'Chuyên gia kết liễu mục tiêu đơn lẻ bằng những phát bắn chuẩn xác chí mạng, xuyên thủng mọi lớp giáp.',
     emblem: '➹',
     spriteKey: 'archer',
+    attackType: 'ranged',
     wingsKey: 'angel_gold',
     defaultVfxKey: 'slash_fire',
     palette: {

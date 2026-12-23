@@ -39,6 +39,26 @@ export class VfxSystem {
     this.screenFlash = null;
   }
 
+  spawnDashDust(x, y, dir = 1) {
+    const count = 8;
+    for (let i = 0; i < count; i += 1) {
+      if (this.smokePuffs.length >= MAX_SMOKE_PUFFS) {
+        this.smokePuffs.shift();
+      }
+      this.smokePuffs.push({
+        x: x - dir * rand(4, 24) + rand(-6, 6),
+        y: y + rand(-10, 4),
+        vx: -dir * rand(65, 160),
+        vy: rand(-38, -8),
+        radius: rand(10, 18),
+        maxRadius: rand(26, 40),
+        color: 'rgba(218, 198, 168, 0.42)',
+        elapsed: 0,
+        duration: rand(0.24, 0.44),
+      });
+    }
+  }
+
   spawnProjectile({
     fromX,
     fromY,

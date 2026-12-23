@@ -6,6 +6,7 @@ import {
 } from './data/classes.js';
 import {
   COMPANION_LIST,
+  DEFAULT_COMPANION_BY_CLASS,
   getCompanionById,
 } from './data/companions.js';
 import {
@@ -20,7 +21,7 @@ import {
 } from './data/progression.js';
 import { getClassSkills } from './data/skills.js';
 import { STAGES, getStageByNumber } from './data/stages.js';
-import { BATTLE_STATES } from './engine/stateMachine.js';
+import { BATTLE_STATES, MELEE_PHASES } from './engine/stateMachine.js';
 import { CombatEngine } from './engine/combat.js';
 import { QteController } from './engine/qte.js';
 import { SoundEngine } from './engine/audio.js';
@@ -111,6 +112,7 @@ export class GameApp {
       onShake: (magnitude, duration) => this.triggerShake(magnitude, duration),
       onHitstop: (ms) => this.triggerHitstop(ms),
       onSfx: (eventName, payload) => this.handleSfxEvent(eventName, payload),
+      onDashDust: (x, y, dir) => this.vfx.spawnDashDust(x, y, dir),
       onProjectile: (payload) => this.vfx.spawnProjectile(payload),
       onFlash: (color, alpha, duration) => this.vfx.triggerFlash(color, alpha, duration),
       onSkillTriggered: (slotIndex) => {
@@ -193,8 +195,16 @@ export class GameApp {
         this.audio.unlock();
         this.audio.playUiClick();
         this.selectedClassId = cls.id;
-        this.saveProgressPatch({ selectedClassId: cls.id });
+        this.selectedCompanionId =
+          cls.defaultCompanionId ||
+          DEFAULT_COMPANION_BY_CLASS[cls.id] ||
+          this.selectedCompanionId;
+        this.saveProgressPatch({
+          selectedClassId: cls.id,
+          selectedCompanionId: this.selectedCompanionId,
+        });
         this.highlightSelectedCard();
+        this.highlightSelectedCompanionCard();
         this.setupBattleEntities(cls.id, this.currentStageNumber);
       });
 
@@ -248,10 +258,16 @@ export class GameApp {
   }
 
   createCompanionEntity(companionData, preserveRage = null) {
-    const compAnims = this.assetLoader.getCompanionAnims(companionData.id);
+    const spriteKey = companionData.spriteKey || companionData.id;
+    const compAnims = this.assetLoader.getCompanionAnims(spriteKey);
     const companionSprite = new SpritePlayer(compAnims, 'idle');
+    const followOffsetX = BATTLE_FORMATION.companion.followOffsetX ?? -112;
+    const followOffsetY = BATTLE_FORMATION.companion.followOffsetY ?? -18;
+    const anchorX = this.state.player ? this.state.player.x : BATTLE_FORMATION.player.x;
+    const anchorY = this.state.player ? this.state.player.y : BATTLE_FORMATION.player.y;
     return {
       id: companionData.id,
+      spriteKey,
       kind: 'companion',
       isCompanion: true,
       name: companionData.name,
@@ -264,8 +280,10 @@ export class GameApp {
       ultimateSkill: companionData.ultimateSkill,
       vfxKey: companionData.vfxKey,
       vfxType: companionData.vfxType,
-      x: BATTLE_FORMATION.companion.x,
-      y: BATTLE_FORMATION.companion.y,
+      followOffsetX,
+      followOffsetY,
+      x: anchorX + followOffsetX,
+      y: anchorY + followOffsetY,
       scale: BATTLE_FORMATION.companion.scale,
       facing: BATTLE_FORMATION.companion.facing,
       palette: companionData.palette,
@@ -698,6 +716,7 @@ export class GameApp {
     this.state.activeVfx = [];
     this.state.floatingTexts = [];
 
+    const playerAttackClip = playerSprite.getClip('attack');
     this.state.player = {
       id: cls.id,
       kind: 'player',
@@ -706,6 +725,12 @@ export class GameApp {
       level: effectiveStats.level,
       x: BATTLE_FORMATION.player.x,
       y: BATTLE_FORMATION.player.y,
+      homeX: BATTLE_FORMATION.player.x,
+      homeY: BATTLE_FORMATION.player.y,
+      attackType: playerAttackClip?.attackType || cls.attackType || 'ranged',
+      meleeOffset: playerAttackClip?.meleeOffset || cls.meleeOffset || 128,
+      isAttackingForeground: false,
+      dashState: { phase: MELEE_PHASES.IDLE, afterimages: [] },
       scale: BATTLE_FORMATION.player.scale,
       facing: BATTLE_FORMATION.player.facing,
       headHeight: 215,
@@ -741,12 +766,23 @@ export class GameApp {
       const activeSpriteFilter = useFallback
         ? enemyData.fallbackSpriteFilter || enemyData.spriteFilter || null
         : enemyData.spriteFilter || null;
+      const enemySpritePlayer = new SpritePlayer(enemyAnims, 'idle');
+      const enemyAttackClip = enemySpritePlayer.getClip('attack');
+      const fallbackAttackType = enemyData.archetype === 'orc_shaman' ? 'ranged' : 'melee';
+      const fallbackMeleeOffset =
+        enemyData.archetype === 'goblin_raider' ? 112 : 124;
 
       return {
         ...enemyData,
         kind: 'enemy',
         x: slot.x,
         y: slot.y,
+        homeX: slot.x,
+        homeY: slot.y,
+        attackType: enemyAttackClip?.attackType || enemyData.attackType || fallbackAttackType,
+        meleeOffset: enemyAttackClip?.meleeOffset || enemyData.meleeOffset || fallbackMeleeOffset,
+        isAttackingForeground: false,
+        dashState: { phase: MELEE_PHASES.IDLE, afterimages: [] },
         scale: slot.scale,
         facing: slot.facing || 'left',
         activeSpriteFilter,
@@ -754,7 +790,7 @@ export class GameApp {
         elementMark: null,
         chargingSkill: null,
         idlePhase: 0.9 * (idx + 1),
-        spritePlayer: new SpritePlayer(enemyAnims, 'idle'),
+        spritePlayer: enemySpritePlayer,
       };
     });
 
@@ -920,6 +956,53 @@ export class GameApp {
     this.rafId = window.requestAnimationFrame(tick);
   }
 
+  updateEntityDash(entity, dt) {
+    if (!entity || !entity.dashState) return;
+    const ds = entity.dashState;
+
+    // Fade active afterimage trails even after dash ends
+    if (Array.isArray(ds.afterimages) && ds.afterimages.length > 0) {
+      for (let i = ds.afterimages.length - 1; i >= 0; i -= 1) {
+        ds.afterimages[i].alpha -= dt / 0.18;
+        if (ds.afterimages[i].alpha <= 0) {
+          ds.afterimages.splice(i, 1);
+        }
+      }
+    }
+
+    if (ds.phase !== MELEE_PHASES.DASH_IN && ds.phase !== MELEE_PHASES.RETURN) {
+      return;
+    }
+
+    ds.elapsed += dt;
+    const duration = Math.max(0.05, ds.duration || 0.22);
+    const t = Math.max(0, Math.min(1, ds.elapsed / duration));
+    const eased =
+      ds.phase === MELEE_PHASES.DASH_IN
+        ? 1 - Math.pow(1 - t, 3)
+        : 1 - Math.pow(1 - t, 2.4);
+
+    entity.x = ds.fromX + (ds.toX - ds.fromX) * eased;
+    entity.y = ds.fromY + (ds.toY - ds.fromY) * eased;
+
+    // Spawn 2–3 translucent ghost afterimages during movement
+    ds.ghostTimer = (ds.ghostTimer || 0) + dt;
+    if (ds.ghostTimer >= 0.055 && t < 0.9) {
+      ds.ghostTimer = 0;
+      if (!Array.isArray(ds.afterimages)) ds.afterimages = [];
+      ds.afterimages.push({ x: entity.x, y: entity.y, alpha: 0.85 });
+      if (ds.afterimages.length > 3) {
+        ds.afterimages.shift();
+      }
+    }
+
+    if (t >= 1) {
+      const cb = ds.onArrive;
+      ds.onArrive = null;
+      if (typeof cb === 'function') cb();
+    }
+  }
+
   update(dt) {
     // QTE bar always advances smoothly in real time
     this.qte.update(dt);
@@ -949,12 +1032,20 @@ export class GameApp {
     this.elapsedTime += dt;
 
     if (this.state.player) {
+      this.updateEntityDash(this.state.player, dt);
       this.state.player.spritePlayer?.update(dt);
       if (this.state.player.impactFlash > 0) {
         this.state.player.impactFlash = Math.max(0, this.state.player.impactFlash - dt * 4.5);
       }
     }
     if (this.state.companion) {
+      if (this.state.player) {
+        const targetX = this.state.player.x + (this.state.companion.followOffsetX ?? -112);
+        const targetY = this.state.player.y + (this.state.companion.followOffsetY ?? -18);
+        const followLerp = 1 - Math.exp(-9.5 * dt);
+        this.state.companion.x += (targetX - this.state.companion.x) * followLerp;
+        this.state.companion.y += (targetY - this.state.companion.y) * followLerp;
+      }
       this.state.companion.spritePlayer?.update(dt);
       if (this.state.companion.impactFlash > 0) {
         this.state.companion.impactFlash = Math.max(0, this.state.companion.impactFlash - dt * 4.5);
@@ -964,6 +1055,7 @@ export class GameApp {
       this.state.wingsPlayer.update(dt);
     }
     for (const enemy of this.state.enemies) {
+      this.updateEntityDash(enemy, dt);
       enemy.spritePlayer?.update(dt);
       if (enemy.impactFlash > 0) {
         enemy.impactFlash = Math.max(0, enemy.impactFlash - dt * 4.5);

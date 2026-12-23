@@ -158,6 +158,18 @@ function normalizeClip(entry, animName, inheritFromIdle = null) {
       : inheritFromIdle
         ? inheritFromIdle.defaultFacing
         : 'right';
+  const attackType =
+    meta.attackType === 'melee' || meta.attackType === 'ranged'
+      ? meta.attackType
+      : inheritFromIdle
+        ? inheritFromIdle.attackType
+        : null;
+  const meleeOffset =
+    Number(meta.meleeOffset) > 0
+      ? Number(meta.meleeOffset)
+      : inheritFromIdle
+        ? inheritFromIdle.meleeOffset
+        : 0;
 
   return {
     name: animName,
@@ -180,6 +192,8 @@ function normalizeClip(entry, animName, inheritFromIdle = null) {
     renderHeight,
     spriteScale,
     defaultFacing,
+    attackType,
+    meleeOffset,
     duration: frameCount / fps,
   };
 }
