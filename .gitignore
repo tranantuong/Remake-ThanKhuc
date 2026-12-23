@@ -5,3 +5,5 @@ play.bat
 *_backup.*
 .DS_Store
 Thumbs.db
+scripts/all_classes_attack_raw.png
+scripts/all_enemies_attack_raw.png

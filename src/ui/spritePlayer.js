@@ -1,11 +1,12 @@
 export const DEFAULT_CLIP_CONFIG = {
   idle: {
-    frameWidth: 256,
-    frameHeight: 256,
+    frameWidth: 512,
+    frameHeight: 512,
     frameCount: 6,
     fps: 8,
     loop: true,
     hitFrame: -1,
+    holdLastFrame: false,
     anchorX: 0.5,
     anchorY: 0.9,
     offsetX: 0,
@@ -13,12 +14,27 @@ export const DEFAULT_CLIP_CONFIG = {
     blend: 'source-over',
   },
   attack: {
-    frameWidth: 256,
-    frameHeight: 256,
+    frameWidth: 512,
+    frameHeight: 512,
     frameCount: 8,
     fps: 14,
     loop: false,
     hitFrame: 4,
+    holdLastFrame: false,
+    anchorX: 0.5,
+    anchorY: 0.9,
+    offsetX: 0,
+    offsetY: 0,
+    blend: 'source-over',
+  },
+  cast: {
+    frameWidth: 512,
+    frameHeight: 512,
+    frameCount: 8,
+    fps: 12,
+    loop: false,
+    hitFrame: 5,
+    holdLastFrame: false,
     anchorX: 0.5,
     anchorY: 0.9,
     offsetX: 0,
@@ -26,12 +42,27 @@ export const DEFAULT_CLIP_CONFIG = {
     blend: 'source-over',
   },
   hurt: {
-    frameWidth: 256,
-    frameHeight: 256,
-    frameCount: 3,
+    frameWidth: 512,
+    frameHeight: 512,
+    frameCount: 4,
+    fps: 12,
+    loop: false,
+    hitFrame: -1,
+    holdLastFrame: false,
+    anchorX: 0.5,
+    anchorY: 0.9,
+    offsetX: 0,
+    offsetY: 0,
+    blend: 'source-over',
+  },
+  death: {
+    frameWidth: 512,
+    frameHeight: 512,
+    frameCount: 6,
     fps: 10,
     loop: false,
     hitFrame: -1,
+    holdLastFrame: true,
     anchorX: 0.5,
     anchorY: 0.9,
     offsetX: 0,
@@ -40,58 +71,106 @@ export const DEFAULT_CLIP_CONFIG = {
   },
 };
 
-function normalizeClip(entry, animName) {
+function normalizeClip(entry, animName, inheritFromIdle = null) {
   const base = DEFAULT_CLIP_CONFIG[animName] || DEFAULT_CLIP_CONFIG.idle;
-  const meta = (entry && entry.meta) || (entry && !entry.loaded && !entry.isFallback ? entry : null) || {};
+  const meta =
+    (entry && entry.meta) ||
+    (entry && !entry.loaded && !entry.isFallback ? entry : null) ||
+    {};
   const image = entry && entry.loaded && entry.image ? entry.image : null;
 
   const declaredCount = Number(meta.frameCount);
-  let frameCount = Number.isFinite(declaredCount) && declaredCount > 0 ? Math.floor(declaredCount) : base.frameCount;
+  const validDeclaredCount =
+    Number.isFinite(declaredCount) && declaredCount > 0 ? Math.floor(declaredCount) : base.frameCount;
 
+  let frameCount = validDeclaredCount;
   let frameWidth = Number(meta.frameWidth) > 0 ? Number(meta.frameWidth) : base.frameWidth;
   let frameHeight = Number(meta.frameHeight) > 0 ? Number(meta.frameHeight) : base.frameHeight;
   let isStatic = false;
+  let hasSpriteSheet = false;
 
   if (image) {
     const natW = image.naturalWidth || image.width;
     const natH = image.naturalHeight || image.height;
-    if (!Number.isFinite(declaredCount) || declaredCount <= 1 || natW <= frameWidth) {
+    if (validDeclaredCount > 1) {
+      const resolvedFw = Number(meta.frameWidth) > 0 ? Number(meta.frameWidth) : Math.floor(natW / validDeclaredCount);
+      const resolvedFh = Number(meta.frameHeight) > 0 ? Number(meta.frameHeight) : natH;
+      if (resolvedFw > 0 && natW >= resolvedFw * 2) {
+        isStatic = false;
+        hasSpriteSheet = true;
+        frameWidth = resolvedFw;
+        frameHeight = resolvedFh > 0 ? resolvedFh : natH;
+        frameCount = Math.max(1, Math.min(validDeclaredCount, Math.floor(natW / resolvedFw)));
+      } else {
+        isStatic = true;
+        hasSpriteSheet = false;
+        frameCount = 1;
+        frameWidth = natW;
+        frameHeight = natH;
+      }
+    } else {
       isStatic = true;
+      hasSpriteSheet = false;
       frameCount = 1;
       frameWidth = natW;
       frameHeight = natH;
-    } else if (natH > 0 && !(Number(meta.frameHeight) > 0)) {
-      frameHeight = natH;
     }
-  } else if (Number.isFinite(declaredCount) && declaredCount === 1) {
-    isStatic = true;
-    frameCount = 1;
+  } else {
+    // Missing asset file: keep virtual multi-frame timeline so hitFrame & duration stay accurate
+    isStatic = false;
+    hasSpriteSheet = false;
+    frameCount = validDeclaredCount;
   }
 
   const fps = Number(meta.fps) > 0 ? Number(meta.fps) : base.fps;
   const loop = typeof meta.loop === 'boolean' ? meta.loop : base.loop;
   const hitFrame =
     meta.hitFrame !== undefined && meta.hitFrame !== null ? Number(meta.hitFrame) : base.hitFrame;
+  const holdLastFrame =
+    typeof meta.holdLastFrame === 'boolean' ? meta.holdLastFrame : Boolean(base.holdLastFrame);
   const anchorX = Number.isFinite(Number(meta.anchorX)) ? Number(meta.anchorX) : base.anchorX;
   const anchorY = Number.isFinite(Number(meta.anchorY)) ? Number(meta.anchorY) : base.anchorY;
   const offsetX = Number.isFinite(Number(meta.offsetX)) ? Number(meta.offsetX) : base.offsetX;
   const offsetY = Number.isFinite(Number(meta.offsetY)) ? Number(meta.offsetY) : base.offsetY;
   const blend = typeof meta.blend === 'string' && meta.blend ? meta.blend : base.blend;
-  const renderWidth = Number(meta.renderWidth) > 0 ? Number(meta.renderWidth) : 0;
-  const renderHeight = Number(meta.renderHeight) > 0 ? Number(meta.renderHeight) : 0;
-  const spriteScale = Number(meta.scale) > 0 ? Number(meta.scale) : 0;
-  const defaultFacing = meta.defaultFacing === 'left' ? 'left' : 'right';
+
+  const renderWidth =
+    Number(meta.renderWidth) > 0
+      ? Number(meta.renderWidth)
+      : inheritFromIdle
+        ? inheritFromIdle.renderWidth
+        : 0;
+  const renderHeight =
+    Number(meta.renderHeight) > 0
+      ? Number(meta.renderHeight)
+      : inheritFromIdle
+        ? inheritFromIdle.renderHeight
+        : 0;
+  const spriteScale =
+    Number(meta.scale) > 0
+      ? Number(meta.scale)
+      : inheritFromIdle
+        ? inheritFromIdle.spriteScale
+        : 0;
+  const defaultFacing =
+    meta.defaultFacing === 'left' || meta.defaultFacing === 'right'
+      ? meta.defaultFacing
+      : inheritFromIdle
+        ? inheritFromIdle.defaultFacing
+        : 'right';
 
   return {
     name: animName,
     image,
     isStatic,
+    hasSpriteSheet,
     frameWidth,
     frameHeight,
     frameCount,
     fps,
     loop,
     hitFrame,
+    holdLastFrame,
     anchorX,
     anchorY,
     offsetX,
@@ -113,6 +192,8 @@ export class SpritePlayer {
     this.elapsed = 0;
     this.currentFrame = 0;
     this.playing = true;
+    this.finished = false;
+    this.holdLastFrame = false;
     this.hitTriggered = false;
     this.onHitFrame = null;
     this.onComplete = null;
@@ -124,30 +205,77 @@ export class SpritePlayer {
     this.clips.clear();
     this.defaultAnim = defaultAnim;
 
+    const idleEntry = clips && clips[defaultAnim] ? clips[defaultAnim] : clips && clips.idle;
+    const idleClip = idleEntry ? normalizeClip(idleEntry, defaultAnim) : normalizeClip(null, defaultAnim);
+
     for (const [animName, entry] of Object.entries(clips || {})) {
-      this.clips.set(animName, normalizeClip(entry, animName));
+      const inherit = animName === defaultAnim ? null : idleClip;
+      this.clips.set(animName, normalizeClip(entry, animName, inherit));
     }
 
     for (const fallbackName of Object.keys(DEFAULT_CLIP_CONFIG)) {
       if (!this.clips.has(fallbackName)) {
-        this.clips.set(fallbackName, normalizeClip(null, fallbackName));
+        const inherit = fallbackName === defaultAnim ? null : idleClip;
+        this.clips.set(fallbackName, normalizeClip(null, fallbackName, inherit));
       }
     }
 
     if (!this.clips.has(defaultAnim)) {
-      this.clips.set(defaultAnim, normalizeClip(null, defaultAnim));
+      this.clips.set(defaultAnim, idleClip);
     }
 
     this.currentAnim = defaultAnim;
     this.elapsed = 0;
     this.currentFrame = 0;
     this.playing = true;
+    this.finished = false;
+    this.holdLastFrame = false;
     this.hitTriggered = false;
     this.returnTo = defaultAnim;
   }
 
   getClip(animName = this.currentAnim) {
-    return this.clips.get(animName) || this.clips.get(this.defaultAnim) || normalizeClip(null, animName);
+    return (
+      this.clips.get(animName) ||
+      this.clips.get(this.defaultAnim) ||
+      normalizeClip(null, animName)
+    );
+  }
+
+  isUsingSpriteSheet(animName = this.currentAnim) {
+    const clip = this.getClip(animName);
+    return Boolean(clip && clip.image && clip.hasSpriteSheet && clip.frameCount > 1);
+  }
+
+  getTimelineInfo(clip = this.getClip(this.currentAnim)) {
+    const fallbackCfg = DEFAULT_CLIP_CONFIG[this.currentAnim] || DEFAULT_CLIP_CONFIG.idle;
+    if (clip.isStatic) {
+      const virtualFrames = Math.max(1, fallbackCfg.frameCount || 4);
+      const virtualFps = Math.max(1, clip.fps > 1 ? clip.fps : fallbackCfg.fps || 10);
+      const duration = Math.max(0.28, virtualFrames / virtualFps);
+      const rawHit = clip.hitFrame >= 0 ? clip.hitFrame : fallbackCfg.hitFrame;
+      const effectiveHitFrame = rawHit >= 0 ? Math.min(rawHit, virtualFrames - 1) : -1;
+      return {
+        duration,
+        virtualFps,
+        virtualFrames,
+        effectiveHitFrame,
+        hitThreshold: effectiveHitFrame >= 0 ? effectiveHitFrame / virtualFps : -1,
+      };
+    }
+
+    const virtualFrames = Math.max(1, clip.frameCount);
+    const virtualFps = Math.max(1, clip.fps);
+    const duration = virtualFrames / virtualFps;
+    const effectiveHitFrame =
+      clip.hitFrame >= 0 ? Math.min(clip.hitFrame, virtualFrames - 1) : -1;
+    return {
+      duration,
+      virtualFps,
+      virtualFrames,
+      effectiveHitFrame,
+      hitThreshold: effectiveHitFrame >= 0 ? effectiveHitFrame / virtualFps : -1,
+    };
   }
 
   play(animName, options = {}) {
@@ -155,24 +283,48 @@ export class SpritePlayer {
       restart = true,
       onHitFrame = null,
       onComplete = null,
-      returnTo = null,
+      returnTo = undefined,
+      holdLastFrame = null,
+      allowAttackFallback = true,
     } = options;
 
-    const targetAnim = this.clips.has(animName) ? animName : this.defaultAnim;
+    let targetAnim = this.clips.has(animName) ? animName : this.defaultAnim;
+    if (
+      targetAnim === 'cast' &&
+      allowAttackFallback &&
+      !this.hasLoadedImage('cast') &&
+      this.isUsingSpriteSheet('attack')
+    ) {
+      targetAnim = 'attack';
+    }
     const clip = this.getClip(targetAnim);
 
     if (!restart && this.currentAnim === targetAnim && this.playing) {
       return;
     }
 
+    const shouldHold =
+      typeof holdLastFrame === 'boolean'
+        ? holdLastFrame
+        : Boolean(clip.holdLastFrame || targetAnim === 'death');
+
     this.currentAnim = targetAnim;
     this.elapsed = 0;
     this.currentFrame = 0;
     this.playing = true;
+    this.finished = false;
+    this.holdLastFrame = shouldHold;
     this.hitTriggered = false;
     this.onHitFrame = typeof onHitFrame === 'function' ? onHitFrame : null;
     this.onComplete = typeof onComplete === 'function' ? onComplete : null;
-    this.returnTo = returnTo !== null ? returnTo : clip.loop ? targetAnim : this.defaultAnim;
+
+    if (returnTo !== undefined) {
+      this.returnTo = returnTo;
+    } else if (shouldHold) {
+      this.returnTo = null;
+    } else {
+      this.returnTo = clip.loop ? targetAnim : this.defaultAnim;
+    }
   }
 
   update(dt) {
@@ -181,16 +333,16 @@ export class SpritePlayer {
     const clip = this.getClip(this.currentAnim);
     this.elapsed += safeDt;
 
-    const timelineDuration = clip.isStatic
-      ? Math.max(0.28, (DEFAULT_CLIP_CONFIG[this.currentAnim]?.frameCount || 4) / clip.fps)
-      : clip.duration;
+    const info = this.getTimelineInfo(clip);
+    const virtualFrameIndex = Math.floor(this.elapsed * info.virtualFps);
 
-    const effectiveFrames = clip.isStatic ? 1 : clip.frameCount;
-    const virtualFrame = this.elapsed * clip.fps;
-
-    if (clip.hitFrame >= 0 && !this.hitTriggered) {
-      const hitThreshold = clip.isStatic ? Math.min(0.45, timelineDuration * 0.5) : clip.hitFrame / clip.fps;
-      if (this.elapsed >= hitThreshold) {
+    // Trigger onHitFrame strictly once at the exact declared hitFrame
+    if (info.effectiveHitFrame >= 0 && !this.hitTriggered) {
+      if (
+        virtualFrameIndex >= info.effectiveHitFrame ||
+        this.elapsed >= info.hitThreshold ||
+        (!clip.loop && this.elapsed >= info.duration)
+      ) {
         this.hitTriggered = true;
         const hitCb = this.onHitFrame;
         this.onHitFrame = null;
@@ -199,40 +351,45 @@ export class SpritePlayer {
     }
 
     if (clip.loop) {
-      const loopTime = timelineDuration > 0 ? this.elapsed % timelineDuration : 0;
-      this.currentFrame = Math.min(effectiveFrames - 1, Math.floor(loopTime * clip.fps));
+      const loopTime = info.duration > 0 ? this.elapsed % info.duration : 0;
+      const maxFrame = clip.isStatic ? 0 : Math.max(0, clip.frameCount - 1);
+      this.currentFrame = clip.isStatic
+        ? 0
+        : Math.min(maxFrame, Math.floor(loopTime * clip.fps));
       return;
     }
 
-    if (this.elapsed >= timelineDuration || (!clip.isStatic && virtualFrame >= effectiveFrames)) {
-      this.currentFrame = effectiveFrames - 1;
+    if (this.elapsed >= info.duration || (!clip.isStatic && virtualFrameIndex >= clip.frameCount)) {
+      this.currentFrame = clip.isStatic ? 0 : Math.max(0, clip.frameCount - 1);
       const doneCb = this.onComplete;
       const nextAnim = this.returnTo;
+      const shouldHold = this.holdLastFrame;
       this.onComplete = null;
       this.onHitFrame = null;
 
-      if (nextAnim && nextAnim !== this.currentAnim) {
+      if (!shouldHold && nextAnim && nextAnim !== this.currentAnim) {
         this.play(nextAnim, { restart: true });
       } else {
         this.playing = false;
+        this.finished = true;
       }
 
       if (doneCb) doneCb();
     } else {
-      this.currentFrame = Math.min(effectiveFrames - 1, Math.floor(virtualFrame));
+      this.currentFrame = clip.isStatic
+        ? 0
+        : Math.min(Math.max(0, clip.frameCount - 1), virtualFrameIndex);
     }
   }
 
   getProgress() {
     const clip = this.getClip(this.currentAnim);
-    const timelineDuration = clip.isStatic
-      ? Math.max(0.28, (DEFAULT_CLIP_CONFIG[this.currentAnim]?.frameCount || 4) / clip.fps)
-      : clip.duration;
-    if (timelineDuration <= 0) return 0;
+    const info = this.getTimelineInfo(clip);
+    if (info.duration <= 0) return 0;
     if (clip.loop) {
-      return (this.elapsed % timelineDuration) / timelineDuration;
+      return (this.elapsed % info.duration) / info.duration;
     }
-    return Math.max(0, Math.min(1, this.elapsed / timelineDuration));
+    return Math.max(0, Math.min(1, this.elapsed / info.duration));
   }
 
   hasLoadedImage(animName = this.currentAnim) {
@@ -261,8 +418,11 @@ export class SpritePlayer {
       filter = null,
     } = options;
 
-    const sx =
-      drawClip.isStatic || drawClip !== activeClip ? 0 : this.currentFrame * drawClip.frameWidth;
+    const usingActiveSheet = drawClip === activeClip && !drawClip.isStatic;
+    const frameIndex = usingActiveSheet
+      ? Math.max(0, Math.min(drawClip.frameCount - 1, this.currentFrame))
+      : 0;
+    const sx = frameIndex * drawClip.frameWidth;
     const sy = 0;
     const sw = drawClip.frameWidth;
     const sh = drawClip.frameHeight;

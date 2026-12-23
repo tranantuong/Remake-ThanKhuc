@@ -106,8 +106,11 @@ export class BattleRenderer {
     // Layer 1: Stage background (bg)
     this.drawBackground(ctx, state.stage, elapsedTime);
 
-    // Layer 2: Ground shadows & target rings
+    // Layer 2: Ground shadows & target rings + VFX Layer 1 (Ground Decals under feet)
     this.drawShadows(ctx, state, elapsedTime);
+    if (state.vfxSystem && typeof state.vfxSystem.renderGroundDecals === 'function') {
+      state.vfxSystem.renderGroundDecals(ctx);
+    }
 
     // Layer 3: Wings & Rear Auras (wings)
     this.drawWingsAndAuras(ctx, state, elapsedTime);
@@ -737,35 +740,71 @@ export class BattleRenderer {
     let scaleX = 1;
     let scaleY = 1;
     let flash = 0;
+    let castGlow = 0;
     let rotation = 0;
+    let alpha = 1;
 
-    const anim = entity.spritePlayer ? entity.spritePlayer.currentAnim : 'idle';
-    const progress = entity.spritePlayer ? entity.spritePlayer.getProgress() : 0;
+    const sp = entity.spritePlayer;
+    const anim = sp ? sp.currentAnim : 'idle';
+    const progress = sp ? sp.getProgress() : 0;
+    const usingSheet = Boolean(sp && typeof sp.isUsingSpriteSheet === 'function' && sp.isUsingSpriteSheet());
 
     if (anim === 'attack') {
       const lunge = Math.sin(progress * Math.PI);
-      offsetX = dir * lunge * (entity.isCompanion ? 44 : 88);
-      offsetY = -Math.sin(progress * Math.PI) * 10;
-      rotation = dir * lunge * 0.08;
-      scaleX = 1 + lunge * 0.06;
-      scaleY = 1 - lunge * 0.03;
+      if (usingSheet) {
+        offsetX = dir * lunge * (entity.isCompanion ? 20 : 18);
+        offsetY = 0;
+      } else {
+        offsetX = dir * lunge * (entity.isCompanion ? 44 : 88);
+        offsetY = -lunge * 10;
+        rotation = dir * lunge * 0.08;
+        scaleX = 1 + lunge * 0.06;
+        scaleY = 1 - lunge * 0.03;
+      }
+    } else if (anim === 'cast') {
+      const wave = Math.sin(progress * Math.PI);
+      castGlow = wave;
+      if (usingSheet) {
+        offsetY = -wave * 6;
+      } else {
+        offsetY = -wave * 14;
+        scaleX = 1 + wave * 0.035;
+        scaleY = 1 + wave * 0.045;
+      }
     } else if (anim === 'hurt') {
       const recoil = Math.sin(progress * Math.PI);
-      offsetX = -dir * recoil * 22;
-      offsetY = -Math.abs(Math.sin(progress * Math.PI * 2)) * 4;
+      const mult = usingSheet ? 0.35 : 1.0;
+      offsetX = -dir * recoil * 22 * mult;
+      offsetY = -Math.abs(Math.sin(progress * Math.PI * 2)) * 4 * mult;
       flash = recoil * 0.72;
-      rotation = -dir * recoil * 0.12;
+      if (!usingSheet) {
+        rotation = -dir * recoil * 0.12;
+      }
+    } else if (anim === 'death') {
+      const p = Math.max(0, Math.min(1, progress));
+      const fadeBase = typeof entity.deathFade === 'number' ? entity.deathFade : 1;
+      if (usingSheet) {
+        alpha = fadeBase;
+      } else {
+        const eased = 1 - Math.pow(1 - p, 2);
+        rotation = -dir * eased * 0.65;
+        offsetY = eased * 24;
+        scaleY = Math.max(0.55, 1 - eased * 0.38);
+        scaleX = 1 + eased * 0.08;
+        alpha = (p > 0.45 ? Math.max(0, 1 - (p - 0.45) / 0.55) : 1) * fadeBase;
+      }
     } else {
       const phase = entity.idlePhase || 0;
       const breath = Math.sin(time * 2.8 + phase);
-      scaleY = 1 + breath * 0.018;
-      scaleX = 1 - breath * 0.01;
+      const breathAmp = usingSheet ? 0.008 : 0.018;
+      scaleY = 1 + breath * breathAmp;
+      scaleX = 1 - breath * (breathAmp * 0.55);
       if (entity.isCompanion) {
         offsetY = Math.sin(time * 3.1 + phase) * 8;
       }
     }
 
-    return { offsetX, offsetY, scaleX, scaleY, flash, rotation };
+    return { offsetX, offsetY, scaleX, scaleY, flash, castGlow, rotation, alpha };
   }
 
   // Layer 4: Characters & Enemies (depth-sorted by ground y)
@@ -775,7 +814,7 @@ export class BattleRenderer {
     if (state.player) list.push(state.player);
     if (Array.isArray(state.enemies)) {
       for (const enemy of state.enemies) {
-        if (enemy.hp > 0) list.push(enemy);
+        if (enemy.hp > 0 || enemy.isDying) list.push(enemy);
       }
     }
 
@@ -784,7 +823,9 @@ export class BattleRenderer {
     const overheadQueue = [];
     for (const entity of list) {
       const coords = this.drawSingleEntity(ctx, entity, state, time);
-      overheadQueue.push({ entity, coords });
+      if (entity.hp > 0 || entity.isCompanion) {
+        overheadQueue.push({ entity, coords });
+      }
     }
 
     // Separate pass for nameplates/HP bars so text stays sharp and never hides behind models
@@ -866,6 +907,30 @@ export class BattleRenderer {
     const drawY = entity.y + motion.offsetY;
     const flipX = entity.facing === 'left';
 
+    // Cast channeling aura behind/around entity
+    if (motion.castGlow > 0.05) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = motion.castGlow * 0.42 * motion.alpha;
+      const glowColor = (entity.palette && (entity.palette.accent || entity.palette.primary)) || '#ffe082';
+      const castGrad = ctx.createRadialGradient(
+        drawX,
+        drawY - 92 * entity.scale,
+        10,
+        drawX,
+        drawY - 92 * entity.scale,
+        118 * entity.scale
+      );
+      castGrad.addColorStop(0, '#ffffff');
+      castGrad.addColorStop(0.45, glowColor);
+      castGrad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = castGrad;
+      ctx.beginPath();
+      ctx.arc(drawX, drawY - 92 * entity.scale, 118 * entity.scale, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
     const drewSprite =
       entity.spritePlayer &&
       entity.spritePlayer.draw(ctx, drawX, drawY, {
@@ -873,12 +938,14 @@ export class BattleRenderer {
         scaleX: motion.scaleX,
         scaleY: motion.scaleY,
         flipX,
+        alpha: motion.alpha,
         rotation: motion.rotation,
         filter: entity.activeSpriteFilter || null,
       });
 
     if (!drewSprite) {
       ctx.save();
+      ctx.globalAlpha *= motion.alpha;
       ctx.translate(drawX, drawY);
       ctx.scale((flipX ? -1 : 1) * entity.scale * motion.scaleX, entity.scale * motion.scaleY);
       if (motion.rotation) ctx.rotate(flipX ? -motion.rotation : motion.rotation);
@@ -895,15 +962,39 @@ export class BattleRenderer {
     }
 
     // Active elemental reaction body overlays on enemies
-    if (entity.kind === 'enemy' && Array.isArray(entity.statuses) && entity.statuses.length > 0) {
+    if (entity.kind === 'enemy' && entity.hp > 0 && Array.isArray(entity.statuses) && entity.statuses.length > 0) {
       this.drawEnemyStatusOverlays(ctx, entity, drawX, drawY, time);
+    }
+
+    // Layer 3 white-hot impact flash directly over struck target at hitFrame
+    const whiteFlash = Math.max(0, Math.min(1, entity.impactFlash || 0));
+    if (whiteFlash > 0.02) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = whiteFlash * 0.82 * motion.alpha;
+      const wfGrad = ctx.createRadialGradient(
+        drawX,
+        drawY - 96 * entity.scale,
+        6,
+        drawX,
+        drawY - 96 * entity.scale,
+        92 * entity.scale
+      );
+      wfGrad.addColorStop(0, '#ffffff');
+      wfGrad.addColorStop(0.55, 'rgba(255, 255, 255, 0.72)');
+      wfGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      ctx.fillStyle = wfGrad;
+      ctx.beginPath();
+      ctx.arc(drawX, drawY - 96 * entity.scale, 92 * entity.scale, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
     }
 
     // Hurt impact flash overlay
     if (motion.flash > 0.05) {
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
-      ctx.globalAlpha = motion.flash * 0.55;
+      ctx.globalAlpha = motion.flash * 0.55 * motion.alpha;
       const hitGlow = ctx.createRadialGradient(drawX, drawY - 78 * entity.scale, 8, drawX, drawY - 78 * entity.scale, 68 * entity.scale);
       hitGlow.addColorStop(0, '#ffffff');
       hitGlow.addColorStop(0.5, '#ff7350');
@@ -919,7 +1010,14 @@ export class BattleRenderer {
   }
 
   drawFallbackHero(ctx, archetype, pal, anim, time) {
-    const swing = anim === 'attack' ? -0.95 : Math.sin(time * 2.5) * 0.06;
+    const swing =
+      anim === 'attack'
+        ? -0.95
+        : anim === 'cast'
+          ? -1.25
+          : anim === 'death'
+            ? 0.55
+            : Math.sin(time * 2.5) * 0.06;
 
     // Flowing cape
     ctx.fillStyle = pal.cloak;
@@ -1362,7 +1460,14 @@ export class BattleRenderer {
   }
 
   drawFallbackEnemy(ctx, archetype, pal, anim, time) {
-    const swing = anim === 'attack' ? -0.9 : Math.sin(time * 2.2) * 0.08;
+    const swing =
+      anim === 'attack'
+        ? -0.9
+        : anim === 'cast'
+          ? -1.22
+          : anim === 'death'
+            ? 0.65
+            : Math.sin(time * 2.2) * 0.08;
 
     // Legs
     ctx.fillStyle = '#241e26';

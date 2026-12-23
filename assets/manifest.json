@@ -4,9 +4,6 @@
       "src": "assets/bg/stage_1.png",
       "width": 1920,
       "height": 1080
-    },
-    "boss_stage": {
-      "src": "assets/bg/boss_stage.png"
     }
   },
   "characters": {
@@ -18,30 +15,22 @@
         "frameCount": 1,
         "fps": 1,
         "loop": true,
+        "hitFrame": -1,
         "anchorX": 0.5,
         "anchorY": 0.9,
         "renderHeight": 270
       },
       "attack": {
-        "src": "assets/characters/knight_attack.png",
-        "frameWidth": 256,
-        "frameHeight": 256,
+        "src": "assets/characters/knight_attack_sheet.png",
+        "frameWidth": 384,
+        "frameHeight": 384,
         "frameCount": 8,
-        "fps": 14,
+        "fps": 12,
         "loop": false,
-        "hitFrame": 4,
-        "anchorX": 0.5,
-        "anchorY": 0.9
-      },
-      "hurt": {
-        "src": "assets/characters/knight_hurt.png",
-        "frameWidth": 256,
-        "frameHeight": 256,
-        "frameCount": 3,
-        "fps": 10,
-        "loop": false,
-        "anchorX": 0.5,
-        "anchorY": 0.9
+        "hitFrame": 3,
+        "anchorX": 0.43,
+        "anchorY": 0.9,
+        "renderHeight": 343
       }
     },
     "mage": {
@@ -52,20 +41,22 @@
         "frameCount": 1,
         "fps": 1,
         "loop": true,
+        "hitFrame": -1,
         "anchorX": 0.5,
         "anchorY": 0.9,
         "renderHeight": 270
       },
       "attack": {
-        "src": "assets/characters/mage_cast.png",
-        "frameWidth": 256,
-        "frameHeight": 256,
+        "src": "assets/characters/mage_attack_sheet.png",
+        "frameWidth": 384,
+        "frameHeight": 384,
         "frameCount": 8,
         "fps": 12,
         "loop": false,
-        "hitFrame": 5,
-        "anchorX": 0.5,
-        "anchorY": 0.9
+        "hitFrame": 4,
+        "anchorX": 0.354,
+        "anchorY": 0.9,
+        "renderHeight": 287
       }
     },
     "archer": {
@@ -76,20 +67,22 @@
         "frameCount": 1,
         "fps": 1,
         "loop": true,
+        "hitFrame": -1,
         "anchorX": 0.5,
         "anchorY": 0.9,
         "renderHeight": 255
       },
       "attack": {
-        "src": "assets/characters/archer_shoot.png",
-        "frameWidth": 256,
-        "frameHeight": 256,
+        "src": "assets/characters/archer_attack_sheet.png",
+        "frameWidth": 384,
+        "frameHeight": 384,
         "frameCount": 8,
-        "fps": 14,
+        "fps": 12,
         "loop": false,
         "hitFrame": 5,
-        "anchorX": 0.5,
-        "anchorY": 0.9
+        "anchorX": 0.31,
+        "anchorY": 0.9,
+        "renderHeight": 300
       }
     }
   },
@@ -102,10 +95,24 @@
         "frameCount": 1,
         "fps": 1,
         "loop": true,
+        "hitFrame": -1,
         "anchorX": 0.5,
         "anchorY": 0.9,
         "defaultFacing": "left",
         "renderHeight": 245
+      },
+      "attack": {
+        "src": "assets/enemies/goblin_raider_attack_sheet.png",
+        "frameWidth": 384,
+        "frameHeight": 384,
+        "frameCount": 8,
+        "fps": 12,
+        "loop": false,
+        "hitFrame": 4,
+        "anchorX": 0.646,
+        "anchorY": 0.9,
+        "defaultFacing": "left",
+        "renderHeight": 261
       }
     },
     "skeleton_knight": {
@@ -116,10 +123,24 @@
         "frameCount": 1,
         "fps": 1,
         "loop": true,
+        "hitFrame": -1,
         "anchorX": 0.5,
         "anchorY": 0.9,
         "defaultFacing": "left",
         "renderHeight": 265
+      },
+      "attack": {
+        "src": "assets/enemies/skeleton_knight_attack_sheet.png",
+        "frameWidth": 384,
+        "frameHeight": 384,
+        "frameCount": 8,
+        "fps": 12,
+        "loop": false,
+        "hitFrame": 3,
+        "anchorX": 0.422,
+        "anchorY": 0.9,
+        "defaultFacing": "left",
+        "renderHeight": 314
       }
     },
     "orc_shaman": {
@@ -130,10 +151,24 @@
         "frameCount": 1,
         "fps": 1,
         "loop": true,
+        "hitFrame": -1,
         "anchorX": 0.5,
         "anchorY": 0.9,
         "defaultFacing": "left",
         "renderHeight": 265
+      },
+      "attack": {
+        "src": "assets/enemies/orc_shaman_attack_sheet.png",
+        "frameWidth": 384,
+        "frameHeight": 384,
+        "frameCount": 8,
+        "fps": 12,
+        "loop": false,
+        "hitFrame": 4,
+        "anchorX": 0.513,
+        "anchorY": 0.9,
+        "defaultFacing": "left",
+        "renderHeight": 326
       }
     }
   },
@@ -152,22 +187,5 @@
       "renderWidth": 290
     }
   },
-  "vfx": {
-    "slash_fire": {
-      "src": "assets/vfx/slash_fire.png",
-      "frameWidth": 320,
-      "frameHeight": 320,
-      "frameCount": 8,
-      "fps": 16,
-      "blend": "lighter"
-    },
-    "thunder_strike": {
-      "src": "assets/vfx/thunder_strike.png",
-      "frameWidth": 320,
-      "frameHeight": 400,
-      "frameCount": 10,
-      "fps": 18,
-      "blend": "lighter"
-    }
-  }
+  "vfx": {}
 }

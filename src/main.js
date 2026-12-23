@@ -102,6 +102,9 @@ export class GameApp {
       onVfx: (vfxKey, vfxType, x, y, color, scale, meta) => {
         this.spawnVfx(vfxKey, vfxType, x, y, color, scale, meta);
       },
+      onGroundDecal: (payload) => {
+        this.vfx.spawnGroundDecal(payload);
+      },
       onFloatingText: (x, y, text, color, fontSize, options) => {
         this.spawnFloatingText(x, y, text, color, fontSize, options);
       },
@@ -886,6 +889,8 @@ export class GameApp {
       isPerfect: Boolean(meta.isPerfect),
       isCrit: Boolean(meta.isCrit),
       isUltimate: Boolean(meta.isUltimate),
+      flipX: Boolean(meta.flipX),
+      skipGroundDecal: Boolean(meta.skipGroundDecal),
     });
   }
 
@@ -943,17 +948,32 @@ export class GameApp {
 
     this.elapsedTime += dt;
 
-    if (this.state.player?.spritePlayer) {
-      this.state.player.spritePlayer.update(dt);
+    if (this.state.player) {
+      this.state.player.spritePlayer?.update(dt);
+      if (this.state.player.impactFlash > 0) {
+        this.state.player.impactFlash = Math.max(0, this.state.player.impactFlash - dt * 4.5);
+      }
     }
-    if (this.state.companion?.spritePlayer) {
-      this.state.companion.spritePlayer.update(dt);
+    if (this.state.companion) {
+      this.state.companion.spritePlayer?.update(dt);
+      if (this.state.companion.impactFlash > 0) {
+        this.state.companion.impactFlash = Math.max(0, this.state.companion.impactFlash - dt * 4.5);
+      }
     }
     if (this.state.wingsPlayer) {
       this.state.wingsPlayer.update(dt);
     }
     for (const enemy of this.state.enemies) {
       enemy.spritePlayer?.update(dt);
+      if (enemy.impactFlash > 0) {
+        enemy.impactFlash = Math.max(0, enemy.impactFlash - dt * 4.5);
+      }
+      if (enemy.isDying && enemy.deathAnimDone) {
+        enemy.deathFade = Math.max(0, (enemy.deathFade ?? 1) - dt / 0.28);
+        if (enemy.deathFade <= 0) {
+          enemy.isDying = false;
+        }
+      }
     }
 
     this.vfx.update(dt);

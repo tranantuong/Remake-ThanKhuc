@@ -62,6 +62,14 @@ function tickDownStatuses(entity, types) {
   entity.statuses = entity.statuses.filter((s) => s.duration > 0);
 }
 
+function getSkillAnimState(skill) {
+  if (skill && (skill.animState === 'cast' || skill.animState === 'attack')) {
+    return skill.animState;
+  }
+  if (skill && skill.targetType === 'self') return 'cast';
+  return 'attack';
+}
+
 export class CombatEngine {
   constructor(callbacks = {}) {
     this.fsm = new BattleStateMachine(BATTLE_STATES.INIT);
@@ -139,11 +147,20 @@ export class CombatEngine {
     this.enemies = enemies;
 
     this.player.statuses = [];
+    this.player.isDying = false;
+    this.player.deathAnimDone = false;
+    this.player.deathFade = 1;
+    this.player.impactFlash = 0;
     this.companion.statuses = [];
+    this.companion.impactFlash = 0;
     for (const enemy of this.enemies) {
       enemy.statuses = [];
       enemy.elementMark = null;
       enemy.chargingSkill = null;
+      enemy.isDying = false;
+      enemy.deathAnimDone = false;
+      enemy.deathFade = 1;
+      enemy.impactFlash = 0;
       if (enemy.isBoss) {
         enemy.maxRage = enemy.maxRage || COMBAT_CONSTANTS.maxRage;
         enemy.rage = clamp(
@@ -317,6 +334,7 @@ export class CombatEngine {
         );
 
         if (enemy.hp <= 0) {
+          this.triggerEntityDeath(enemy);
           this.emitFloatingText(enemy.x, enemy.y - 84, 'HẠ GỤC!', '#ff8a65', 22, {
             variant: 'crit',
           });
@@ -434,22 +452,36 @@ export class CombatEngine {
 
     const isPerfect = Boolean(qteResult && qteResult.grade === 'PERFECT');
     const isUltimate = skill.slot === 6;
+    const animState = getSkillAnimState(skill);
 
     if (skill.targetType === 'self') {
       this.emitTicker(`${this.player.name} kích hoạt "${skill.name}"${isPerfect ? ' [PERFECT!]' : ''}!`);
-      this.player.spritePlayer.play('attack', {
+      // Layer 1 (Ground Decal) during windup (~150ms before hitFrame)
+      this.emitGroundDecal({
+        x: this.player.x,
+        y: this.player.y,
+        vfxType: skill.vfxType,
+        color: skill.vfxColor,
+        scale: 1.08,
+        isPerfect,
+        isUltimate,
+        duration: 0.72,
+      });
+      this.player.spritePlayer.play(animState, {
         restart: true,
         returnTo: 'idle',
+        allowAttackFallback: this.player.id === 'mage',
         onHitFrame: () => {
           if (!this.isActiveSession(sid)) return;
           this.emitSfx('skill', { vfxType: skill.vfxType, isPerfect, isUltimate });
           this.emitVfx(skill.vfxKey, skill.vfxType, this.player.x, this.player.y, skill.vfxColor, 1.05, {
             isPerfect,
             isUltimate,
+            skipGroundDecal: true,
           });
           this.applySelfEffects(skill.effects, qteResult);
           if (isPerfect) {
-            this.emitHitstop(QTE_CONFIG.grades.PERFECT.hitstopMs);
+            this.emitHitstop(COMBAT_CONSTANTS.hitFrameHitstopMs);
             this.emitShake(5.5, 0.16);
           }
           this.emitHudSync();
@@ -474,7 +506,20 @@ export class CombatEngine {
         : '';
     this.emitTicker(`${this.player.name} tung "${skill.name}"${qteTag}!`);
 
-    this.player.spritePlayer.play('attack', {
+    // Layer 1 (Ground Decal): rotating magic circle / crack under caster during windup (~150ms)
+    this.emitGroundDecal({
+      x: this.player.x,
+      y: this.player.y,
+      vfxType: skill.vfxType,
+      color: skill.vfxColor,
+      scale: isUltimate ? 1.15 : 0.94,
+      isPerfect,
+      isUltimate,
+      style: animState === 'cast' ? 'magic_circle' : null,
+      duration: 0.62,
+    });
+
+    this.player.spritePlayer.play(animState, {
       restart: true,
       returnTo: 'idle',
       onHitFrame: () => {
@@ -487,6 +532,7 @@ export class CombatEngine {
           if (enemy.hp <= 0) continue;
           const result = this.calculateDamage(this.player, enemy, skill, qteResult);
           enemy.hp = Math.max(0, enemy.hp - result.damage);
+          enemy.impactFlash = 1.0;
           this.gainBossRageOnHit(enemy);
           totalDealt += result.damage;
           this.stats.totalDamage += result.damage;
@@ -504,7 +550,11 @@ export class CombatEngine {
             isUltimate ? 1.24 : 1.0,
             { isPerfect, isCrit: result.isCrit, isUltimate }
           );
-          enemy.spritePlayer.play('hurt', { restart: true, returnTo: 'idle' });
+          if (enemy.hp > 0) {
+            enemy.spritePlayer.play('hurt', { restart: true, returnTo: 'idle' });
+          } else {
+            this.triggerEntityDeath(enemy);
+          }
 
           const textLabel = result.isCrit
             ? `BẠO KÍCH -${result.damage}`
@@ -553,16 +603,12 @@ export class CombatEngine {
         this.emitSfx('skill', { vfxType: skill.vfxType, isPerfect, isCrit: anyCrit, isUltimate });
         this.emitSfx('hit', { isCrit: anyCrit || isPerfect });
 
-        const hitstopMs = isPerfect
-          ? Math.max(QTE_CONFIG.grades.PERFECT.hitstopMs, anyCrit || isUltimate ? 75 : 60)
-          : anyCrit
-            ? 40
-            : isUltimate
-              ? 50
-              : 0;
-        if (hitstopMs > 0) {
-          this.emitHitstop(hitstopMs);
-        }
+        // Synchronized hitstop (~65-70ms) right on hitFrame
+        const hitstopMs =
+          isPerfect || isUltimate || anyCrit || skill.hasQte
+            ? Math.max(QTE_CONFIG.grades.PERFECT.hitstopMs, COMBAT_CONSTANTS.hitFrameHitstopMs)
+            : 65;
+        this.emitHitstop(hitstopMs);
 
         const shakeMag = isPerfect
           ? Math.max(QTE_CONFIG.grades.PERFECT.shakeMagnitude, anyCrit || isUltimate ? 13 : 11)
@@ -583,7 +629,7 @@ export class CombatEngine {
       onComplete: () => {
         if (!this.isActiveSession(sid)) return;
         if (this.getAliveEnemies().length === 0) {
-          this.schedule(() => this.checkResult(sid), 380, sid);
+          this.schedule(() => this.checkResult(sid), 420, sid);
         } else {
           this.schedule(() => this.runCompanionAction(sid), 260, sid);
         }
@@ -623,7 +669,18 @@ export class CombatEngine {
     this.emitFlash(comp.palette.primary, 0.28, 0.3);
     this.emitSfx('companionUltimate', { element: comp.element, vfxType: ult.vfxType });
 
-    comp.spritePlayer.play('attack', {
+    this.emitGroundDecal({
+      x: comp.x,
+      y: comp.y,
+      vfxType: ult.vfxType,
+      color: ult.vfxColor || comp.palette.primary,
+      scale: 1.15,
+      isUltimate: true,
+      style: 'magic_circle',
+      duration: 0.68,
+    });
+
+    comp.spritePlayer.play('cast', {
       restart: true,
       returnTo: 'idle',
       onHitFrame: () => {
@@ -647,6 +704,7 @@ export class CombatEngine {
             multiplier: 1.0,
           });
           enemy.hp = Math.max(0, enemy.hp - result.damage);
+          enemy.impactFlash = 1.0;
           this.gainBossRageOnHit(enemy);
           totalDealt += result.damage;
           this.stats.totalDamage += result.damage;
@@ -659,7 +717,11 @@ export class CombatEngine {
             isCrit: result.isCrit,
             isUltimate: true,
           });
-          enemy.spritePlayer.play('hurt', { restart: true, returnTo: 'idle' });
+          if (enemy.hp > 0) {
+            enemy.spritePlayer.play('hurt', { restart: true, returnTo: 'idle' });
+          } else {
+            this.triggerEntityDeath(enemy);
+          }
           this.emitFloatingText(
             enemy.x,
             enemy.y - (enemy.headHeight || 150) * enemy.scale - 6,
@@ -696,7 +758,7 @@ export class CombatEngine {
         }
 
         this.emitSfx('hit', { isCrit: anyCrit || true });
-        this.emitHitstop(65);
+        this.emitHitstop(COMBAT_CONSTANTS.hitFrameHitstopMs);
         this.emitShake(12, 0.28);
 
         const reactionSuffix =
@@ -780,6 +842,7 @@ export class CombatEngine {
           multiplier: 1.0,
         });
         target.hp = Math.max(0, target.hp - result.damage);
+        target.impactFlash = 1.0;
         this.gainBossRageOnHit(target);
         this.stats.totalDamage += result.damage;
         if (result.isCrit) this.stats.crits += 1;
@@ -803,7 +866,11 @@ export class CombatEngine {
           0.95,
           { isCrit: result.isCrit }
         );
-        target.spritePlayer.play('hurt', { restart: true, returnTo: 'idle' });
+        if (target.hp > 0) {
+          target.spritePlayer.play('hurt', { restart: true, returnTo: 'idle' });
+        } else {
+          this.triggerEntityDeath(target);
+        }
         this.emitShake(4.5, 0.14);
         this.emitFloatingText(
           target.x,
@@ -886,6 +953,7 @@ export class CombatEngine {
     const dotLogs = this.processDotEffects(enemy);
     this.emitHudSync();
     if (enemy.hp <= 0) {
+      this.triggerEntityDeath(enemy);
       this.emitFloatingText(enemy.x, enemy.y - 84, 'HẠ GỤC!', '#ff8a65', 22);
       if (dotLogs.length > 0) this.emitTicker(`${dotLogs.join(' • ')} — đã gục!`);
       this.schedule(() => this.processEnemyQueue(queue, index + 1, sid), 480, sid);
@@ -956,7 +1024,18 @@ export class CombatEngine {
       );
       this.emitHudSync();
 
-      enemy.spritePlayer.play('attack', {
+      this.emitGroundDecal({
+        x: enemy.x,
+        y: enemy.y,
+        vfxType: special.vfxType,
+        color: special.vfxColor || '#ff2e5b',
+        scale: 1.32,
+        isUltimate: true,
+        style: 'magic_circle',
+        duration: 0.72,
+      });
+
+      enemy.spritePlayer.play(getSkillAnimState(special), {
         restart: true,
         returnTo: 'idle',
         onHitFrame: () => {
@@ -966,6 +1045,7 @@ export class CombatEngine {
             multiplier: 1.0,
           });
           this.player.hp = Math.max(0, this.player.hp - result.damage);
+          this.player.impactFlash = 1.0;
           this.player.rage = clamp(
             this.player.rage + COMBAT_CONSTANTS.rageOnHitTaken,
             0,
@@ -981,10 +1061,14 @@ export class CombatEngine {
             this.player.y,
             special.vfxColor || '#ff2e5b',
             1.35,
-            { isCrit: true, isUltimate: true }
+            { isCrit: true, isUltimate: true, flipX: true }
           );
-          this.player.spritePlayer.play('hurt', { restart: true, returnTo: 'idle' });
-          this.emitHitstop(65);
+          if (this.player.hp > 0) {
+            this.player.spritePlayer.play('hurt', { restart: true, returnTo: 'idle' });
+          } else {
+            this.triggerEntityDeath(this.player);
+          }
+          this.emitHitstop(COMBAT_CONSTANTS.hitFrameHitstopMs);
           this.emitShake(13, 0.3);
           this.emitFloatingText(
             this.player.x,
@@ -1052,9 +1136,20 @@ export class CombatEngine {
     }
 
     const enemySkill = this.pickEnemySkill(enemy.archetype);
+    const enemyAnimState = getSkillAnimState(enemySkill);
     this.emitTicker(`${enemy.name} dùng "${enemySkill.name}"!`);
 
-    enemy.spritePlayer.play('attack', {
+    this.emitGroundDecal({
+      x: enemy.x,
+      y: enemy.y,
+      vfxType: enemySkill.vfxType,
+      color: enemySkill.vfxColor,
+      scale: enemy.isBoss ? 1.15 : 0.85,
+      style: enemyAnimState === 'cast' ? 'magic_circle' : null,
+      duration: 0.56,
+    });
+
+    enemy.spritePlayer.play(enemyAnimState, {
       restart: true,
       returnTo: 'idle',
       onHitFrame: () => {
@@ -1066,6 +1161,7 @@ export class CombatEngine {
           { grade: 'NONE', multiplier: 1.0 }
         );
         this.player.hp = Math.max(0, this.player.hp - result.damage);
+        this.player.impactFlash = 1.0;
         this.player.rage = clamp(
           this.player.rage + COMBAT_CONSTANTS.rageOnHitTaken,
           0,
@@ -1081,9 +1177,14 @@ export class CombatEngine {
           this.player.y,
           enemySkill.vfxColor,
           0.95,
-          { isCrit: result.isCrit }
+          { isCrit: result.isCrit, flipX: true }
         );
-        this.player.spritePlayer.play('hurt', { restart: true, returnTo: 'idle' });
+        if (this.player.hp > 0) {
+          this.player.spritePlayer.play('hurt', { restart: true, returnTo: 'idle' });
+        } else {
+          this.triggerEntityDeath(this.player);
+        }
+        this.emitHitstop(result.isCrit ? COMBAT_CONSTANTS.hitFrameHitstopMs : 60);
         this.emitShake(result.isCrit ? 7.5 : 4.5, 0.16);
         this.emitFloatingText(
           this.player.x,
@@ -1298,8 +1399,31 @@ export class CombatEngine {
     if (this.callbacks.onTicker) this.callbacks.onTicker(text);
   }
 
+  triggerEntityDeath(entity) {
+    if (!entity || entity.isDying) return;
+    entity.isDying = true;
+    entity.deathAnimDone = false;
+    entity.deathFade = 1;
+    if (entity.spritePlayer) {
+      entity.spritePlayer.play('death', {
+        restart: true,
+        returnTo: null,
+        holdLastFrame: true,
+        onComplete: () => {
+          entity.deathAnimDone = true;
+        },
+      });
+    } else {
+      entity.deathAnimDone = true;
+    }
+  }
+
   emitVfx(vfxKey, vfxType, x, y, color, scale, meta = {}) {
     if (this.callbacks.onVfx) this.callbacks.onVfx(vfxKey, vfxType, x, y, color, scale, meta);
+  }
+
+  emitGroundDecal(payload) {
+    if (this.callbacks.onGroundDecal) this.callbacks.onGroundDecal(payload);
   }
 
   emitFloatingText(x, y, text, color, fontSize, options = {}) {
