@@ -217,6 +217,7 @@ export class GameApp {
     const clamped = Math.max(0.35, Math.min(scale, 1.5));
     this.stageEl.style.setProperty('--stage-scale', clamped.toFixed(4));
     this.renderer.syncResolution();
+    if (this.cityView) this.cityView.handleViewportResize();
   }
 
   renderClassCards() {
@@ -662,6 +663,7 @@ export class GameApp {
     this.setupBattleEntitiesForStage(classId, stageData);
 
     this.mode = 'battle';
+    this.cityView.stopAmbientVfx();
     if (this.cityScreenEl) this.cityScreenEl.classList.add('hidden');
     this.cityView.closeBuildingModal();
     this.selectScreenEl.classList.add('hidden');
@@ -712,6 +714,7 @@ export class GameApp {
     this.setupBattleEntitiesForStage(classId, stageData);
 
     this.mode = 'battle';
+    this.cityView.stopAmbientVfx();
     if (this.cityScreenEl) this.cityScreenEl.classList.add('hidden');
     this.cityView.closeBuildingModal();
     this.selectScreenEl.classList.add('hidden');
@@ -750,6 +753,7 @@ export class GameApp {
     this.refreshSelectProgress();
     this.hud.updateHudGold(this.progress.gold);
     this.cityView.syncAll();
+    this.cityView.startAmbientVfx();
   }
 
   showClassSelect() {
@@ -763,6 +767,7 @@ export class GameApp {
     this.hud.hideResetConfirmModal();
     this.cityView.closeBuildingModal();
     this.mode = 'select';
+    this.cityView.stopAmbientVfx();
     if (this.cityScreenEl) this.cityScreenEl.classList.add('hidden');
     this.battleHudEl.classList.add('hidden');
     this.selectScreenEl.classList.remove('hidden');

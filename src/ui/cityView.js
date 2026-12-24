@@ -2,6 +2,7 @@ import { BUILDING_LIST, CITY_HUB_CONFIG, getBuildingById } from '../data/buildin
 import { FARM_SEED_LIST, getSeedRewardAmount } from '../data/farm.js';
 import { PROGRESSION_CONFIG, getExpToNextLevel } from '../data/progression.js';
 import { getSpireSweepStatus } from '../data/spire.js';
+import { CityAmbientVfx } from './cityAmbientVfx.js';
 
 const CITY_LAYOUT_STORAGE_KEY = 'than_khuc_city_layout_overrides_v1';
 
@@ -132,9 +133,11 @@ export class CityView {
     this.callbacks = callbacks;
 
     this.screenEl = document.getElementById('city-hub-screen');
+    this.stageContainerEl = document.getElementById('city-map-stage');
     this.backdropEl = document.getElementById('city-map-backdrop');
     this.bgImgEl = document.getElementById('city-map-bg-img');
     this.mapLayerEl = document.getElementById('city-map-layer');
+    this.vfxCanvasEl = document.getElementById('city-vfx-canvas');
     this.toolbarEl = document.getElementById('city-layout-toolbar');
     this.modalEl = document.getElementById('city-building-modal');
     this.modalContentEl = document.getElementById('city-building-modal-content');
@@ -155,6 +158,13 @@ export class CityView {
 
     this.initLayoutState();
     this.renderMap();
+    this.ambientVfx = new CityAmbientVfx({
+      containerEl: this.stageContainerEl,
+      canvasEl: this.vfxCanvasEl,
+      backdropEl: this.backdropEl,
+      mapLayerEl: this.mapLayerEl,
+      getBuildingNode: (id) => this.buildingNodes.get(id),
+    });
     this.initLayoutEditor();
     if (this.modalEl) {
       this.modalEl.addEventListener('click', (event) => {
@@ -254,6 +264,21 @@ export class CityView {
         visualEl.innerHTML = getBuildingSvg(bldg.id);
       }
     }
+    this.ambientVfx?.refreshBuildingAnchors();
+  }
+
+  startAmbientVfx() {
+    this.ambientVfx?.setParallaxDisabled(this.layoutEditMode);
+    this.ambientVfx?.start();
+  }
+
+  stopAmbientVfx() {
+    this.ambientVfx?.stop();
+  }
+
+  handleViewportResize() {
+    this.ambientVfx?.syncResolution();
+    this.ambientVfx?.refreshBuildingAnchors();
   }
 
   initLayoutState() {
@@ -323,6 +348,8 @@ export class CityView {
     if (this.toolbarEl) {
       this.toolbarEl.classList.toggle('hidden', !next);
     }
+    this.ambientVfx?.setParallaxDisabled(next);
+    this.ambientVfx?.refreshBuildingAnchors();
     if (next) {
       if (this.isModalOpen()) {
         this.closeBuildingModal();
@@ -366,6 +393,7 @@ export class CityView {
     if (this.selectedEditBuildingId === buildingId) {
       this.renderLayoutToolbar();
     }
+    this.ambientVfx?.refreshBuildingAnchors();
   }
 
   adjustBuildingWidth(buildingId, deltaPct) {
@@ -387,6 +415,7 @@ export class CityView {
       this.applyBuildingLayout(id);
     }
     this.renderLayoutToolbar();
+    this.ambientVfx?.refreshBuildingAnchors();
     this.showToast('Đã khôi phục toàn bộ tọa độ và kích thước mặc định.', false);
   }
 
