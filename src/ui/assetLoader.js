@@ -47,6 +47,7 @@ export class AssetLoader {
     this.characters = new Map();
     this.enemies = new Map();
     this.companions = new Map();
+    this.troops = new Map();
     this.wings = new Map();
     this.vfx = new Map();
     this.ui = new Map();
@@ -64,6 +65,7 @@ export class AssetLoader {
     this.characters.clear();
     this.enemies.clear();
     this.companions.clear();
+    this.troops.clear();
     this.wings.clear();
     this.vfx.clear();
     this.ui.clear();
@@ -121,6 +123,7 @@ export class AssetLoader {
     queueAnimCategory(this.manifest.characters, this.characters);
     queueAnimCategory(this.manifest.enemies, this.enemies);
     queueAnimCategory(this.manifest.companions, this.companions);
+    queueAnimCategory(this.manifest.troops, this.troops);
 
     const results = await Promise.all(tasks);
     const loadedCount = results.filter((entry) => entry.loaded).length;
@@ -159,6 +162,10 @@ export class AssetLoader {
 
   getCompanionAnims(compId) {
     return this.companions.get(compId) || {};
+  }
+
+  getTroopAnims(troopId) {
+    return this.troops.get(troopId) || {};
   }
 
   getWing(wingId) {

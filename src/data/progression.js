@@ -7,6 +7,7 @@ import { BUILDINGS } from './buildings.js';
 import { FARM_MAX_PLOTS, getSeedById } from './farm.js';
 import { MAX_WEAPON_ENHANCE, getWeaponVisualProfile } from './items.js';
 import { getLocalDateKey, getSpireSweepStatus } from './spire.js';
+import { TROOP_LIST, TROOP_TRAINING_CONFIG } from './troops.js';
 import { DEFAULT_WING_ID, WING_LIST, getWingById } from './wings.js';
 
 export const SAVE_STORAGE_KEY = 'than_khuc_remake_save_v1';
@@ -76,6 +77,7 @@ export function createDefaultCityState(now = Date.now()) {
       town_hall: 1,
       academy: 1,
       farm: 1,
+      barracks: 1,
     },
     academy: {
       atk: 0,
@@ -106,6 +108,12 @@ export function sanitizeCityState(rawCity, now = Date.now()) {
     rawBuildings.farm,
     1,
     Math.min(BUILDINGS.farm.maxLevel, townHallLv),
+    1
+  );
+  const barracksLv = clampInt(
+    rawBuildings.barracks,
+    1,
+    Math.min(BUILDINGS.barracks.maxLevel, townHallLv),
     1
   );
 
@@ -152,11 +160,50 @@ export function sanitizeCityState(rawCity, now = Date.now()) {
       town_hall: townHallLv,
       academy: academyLv,
       farm: farmLv,
+      barracks: barracksLv,
     },
     academy,
     lastGoldCollectAt,
     farmPlots,
   };
+}
+
+export function createDefaultTroopsState() {
+  const levels = {};
+  for (const troop of TROOP_LIST) {
+    levels[troop.id] = 1;
+  }
+  return {
+    levels,
+    formation: [null, null],
+  };
+}
+
+export function sanitizeTroopsState(rawTroops) {
+  const base = createDefaultTroopsState();
+  if (!rawTroops || typeof rawTroops !== 'object') return base;
+
+  const validIds = new Set(TROOP_LIST.map((t) => t.id));
+  const rawLevels =
+    rawTroops.levels && typeof rawTroops.levels === 'object' ? rawTroops.levels : {};
+  const levels = {};
+  for (const troop of TROOP_LIST) {
+    levels[troop.id] = clampInt(rawLevels[troop.id], 1, TROOP_TRAINING_CONFIG.maxLevel, 1);
+  }
+
+  const formation = [null, null];
+  const used = new Set();
+  if (Array.isArray(rawTroops.formation)) {
+    for (let i = 0; i < 2; i += 1) {
+      const candidate = rawTroops.formation[i];
+      if (typeof candidate === 'string' && validIds.has(candidate) && !used.has(candidate)) {
+        formation[i] = candidate;
+        used.add(candidate);
+      }
+    }
+  }
+
+  return { levels, formation };
 }
 
 export function createDefaultSave(
@@ -165,7 +212,7 @@ export function createDefaultSave(
   defaultWingId = DEFAULT_WING_ID
 ) {
   return {
-    version: 5,
+    version: 6,
     selectedClassId: defaultClassId,
     selectedCompanionId: defaultCompanionId,
     equippedWingId: defaultWingId,
@@ -186,6 +233,7 @@ export function createDefaultSave(
       skill: 0,
     },
     city: createDefaultCityState(),
+    troops: createDefaultTroopsState(),
   };
 }
 
@@ -254,7 +302,7 @@ export function sanitizeSaveData(raw, validClassIds, validCompanionIds, maxStage
   };
 
   return {
-    version: 5,
+    version: 6,
     selectedClassId,
     selectedCompanionId,
     equippedWingId,
@@ -271,6 +319,7 @@ export function sanitizeSaveData(raw, validClassIds, validCompanionIds, maxStage
     lastStageNumber,
     upgrades,
     city: sanitizeCityState(raw.city),
+    troops: sanitizeTroopsState(raw.troops),
   };
 }
 

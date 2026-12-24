@@ -146,6 +146,8 @@ export class CityView {
 
     this.activeBuildingId = null;
     this.selectedSeedId = FARM_SEED_LIST[0].id;
+    this.barracksActiveTab = 'roster';
+    this.selectedFormationSlot = 0;
     this.toastTimer = null;
     this.buildingNodes = new Map();
     this.lastFarmStatuses = [];
@@ -691,6 +693,9 @@ export class CityView {
             this.handleCollectGold(true);
           } else if (bldg.id === 'farm') {
             this.handleHarvestAll(true);
+          } else if (bldg.id === 'barracks') {
+            this.barracksActiveTab = 'formation';
+            this.openBuildingModal('barracks');
           } else if (bldg.isPortal && this.callbacks.onOpenCampaign) {
             this.callbacks.onOpenCampaign('spire');
           }
@@ -826,6 +831,16 @@ export class CityView {
       } else if (bldg.id === 'academy') {
         if (dotEl) dotEl.classList.toggle('hidden', !notes.academy.showRedDot);
         if (bubbleEl) bubbleEl.className = 'city-harvest-bubble hidden';
+      } else if (bldg.id === 'barracks') {
+        if (dotEl) dotEl.classList.toggle('hidden', !notes.barracks.showRedDot);
+        if (bubbleEl) {
+          if (notes.barracks.emptySlots > 0) {
+            bubbleEl.textContent = `🛡 Xếp lính (${2 - notes.barracks.emptySlots}/2)`;
+            bubbleEl.className = 'city-harvest-bubble barracks';
+          } else {
+            bubbleEl.className = 'city-harvest-bubble hidden';
+          }
+        }
       }
     }
   }
@@ -903,6 +918,8 @@ export class CityView {
       this.renderAcademyModal(feedbackText, isError, flashId);
     } else if (buildingId === 'farm') {
       this.renderFarmModal(feedbackText, isError, flashId);
+    } else if (buildingId === 'barracks') {
+      this.renderBarracksModal(feedbackText, isError, flashId);
     }
   }
 
@@ -1376,5 +1393,345 @@ export class CityView {
     this.showToast(msg, false);
     if (this.callbacks.onCityChanged) this.callbacks.onCityChanged();
     this.renderFarmModal(msg, false);
+  }
+
+  getTroopSpriteStyle(row, col = 0) {
+    const colPct = col * 25;
+    const rowPct = Number((row * (100 / 3)).toFixed(3));
+    return `background-image:url('assets/troops/troops_clean_sheet.png');background-size:500% 400%;background-position:${colPct}% ${rowPct}%;`;
+  }
+
+  renderBarracksModal(feedbackText = '', isError = false, flashId = null) {
+    if (!this.modalContentEl) return;
+    const bState = this.cityManager.getBuildingState('barracks');
+    const troops = this.cityManager.getAllTroopStates();
+    const formation = this.cityManager.getTroopFormation();
+    const maxTrainLevel = bState.levelConfig?.troopMaxLevel || 5;
+    const heroCtx = this.callbacks.getHeroContext ? this.callbacks.getHeroContext() : null;
+    const heroClass = heroCtx?.classData || { name: 'Chiến Sĩ', spriteKey: 'knight', emblem: '⚔' };
+    const deployedCount = formation.filter(Boolean).length;
+
+    const frontTroop = formation[0] ? troops.find((t) => t.id === formation[0]) : null;
+    const backTroop = formation[1] ? troops.find((t) => t.id === formation[1]) : null;
+
+    const renderRosterTab = () => `
+      <div class="barracks-roster-grid">
+        ${troops
+          .map((t) => {
+            const isFlashed = flashId === `troop_${t.id}`;
+            const slotLabel =
+              t.deployedSlot === 0
+                ? 'Hàng Trước'
+                : t.deployedSlot === 1
+                  ? 'Hàng Sau'
+                  : '';
+            const btnText = t.isMax
+              ? 'ĐÃ ĐẠT TỐI ĐA'
+              : t.blockedByBarracks
+                ? `Cần Doanh Trại Lv.${t.barracksLevel + 1}`
+                : !t.canAfford
+                  ? `Thiếu Vàng (cần ${t.trainCostGold}V)`
+                  : `⬆ Huấn Luyện Lv.${t.level + 1} — 💰 ${t.trainCostGold}`;
+            return `
+              <div class="barracks-troop-card${isFlashed ? ' city-levelup-flash' : ''}" style="--troop-accent:${t.palette.primary};">
+                <div class="barracks-troop-top">
+                  <div class="barracks-troop-avatar">
+                    <div class="troop-sprite-box" style="${this.getTroopSpriteStyle(t.row, 0)}"></div>
+                  </div>
+                  <div class="barracks-troop-head">
+                    <div class="barracks-troop-title-row">
+                      <span class="barracks-troop-name">${t.icon} ${t.name}</span>
+                      <span class="upgrade-lv-badge">Lv.${t.level}/${t.maxLevel}</span>
+                    </div>
+                    <div class="barracks-troop-badges">
+                      <span class="barracks-role-pill" style="background:${t.palette.badgeBg};border-color:${t.palette.border};color:${t.palette.accent};">${t.role}</span>
+                      ${slotLabel ? `<span class="barracks-deployed-pill">✓ ${slotLabel}</span>` : ''}
+                    </div>
+                    <div class="barracks-stats-row">
+                      <span>❤ HP: <strong>${t.stats.maxHp}</strong>${t.nextStats ? ` <small>→ ${t.nextStats.maxHp}</small>` : ''}</span>
+                      <span>⚔ ATK: <strong>${t.stats.atk}</strong>${t.nextStats ? ` <small>→ ${t.nextStats.atk}</small>` : ''}</span>
+                      <span>🛡 DEF: <strong>${t.stats.def}</strong>${t.nextStats ? ` <small>→ ${t.nextStats.def}</small>` : ''}</span>
+                    </div>
+                  </div>
+                </div>
+                <div class="barracks-skill-box">
+                  <div class="barracks-skill-title">✦ Kỹ năng: <strong>${t.skill.name}</strong> <span class="barracks-cycle-tag">Chu kỳ 2 lượt</span></div>
+                  <div class="barracks-skill-desc">${t.skill.description}</div>
+                </div>
+                <div class="barracks-card-actions">
+                  <button class="btn-upgrade-buy barracks-train-btn" type="button" data-train-troop="${t.id}" ${t.canTrain ? '' : 'disabled'}>
+                    ${btnText}
+                  </button>
+                </div>
+              </div>
+            `;
+          })
+          .join('')}
+      </div>
+    `;
+
+    const renderSlotBox = (slotIdx, title, troop) => {
+      const isSelected = this.selectedFormationSlot === slotIdx;
+      return `
+        <div class="barracks-slot-card${isSelected ? ' selected' : ''}${troop ? ' filled' : ' empty'}" data-select-slot="${slotIdx}">
+          <div class="barracks-slot-header">
+            <span class="barracks-slot-title">${title}</span>
+            ${
+              troop
+                ? `<button class="barracks-slot-remove" type="button" data-remove-slot="${slotIdx}" title="Gỡ khỏi đội hình">✕ Gỡ</button>`
+                : `<span class="barracks-slot-hint">Bấm chọn lính bên dưới</span>`
+            }
+          </div>
+          ${
+            troop
+              ? `
+                <div class="barracks-slot-body">
+                  <div class="troop-sprite-box small" style="${this.getTroopSpriteStyle(troop.row, 0)}"></div>
+                  <div class="barracks-slot-meta">
+                    <strong>${troop.icon} ${troop.name} <span class="upgrade-lv-badge">Lv.${troop.level}</span></strong>
+                    <span class="barracks-slot-role">${troop.role}</span>
+                    <span class="barracks-slot-stats">HP ${troop.stats.maxHp} • ATK ${troop.stats.atk} • DEF ${troop.stats.def}</span>
+                  </div>
+                </div>
+              `
+              : `
+                <div class="barracks-slot-empty">
+                  <span class="slot-plus">＋</span>
+                  <span>Ô trống — chọn 1 binh lính</span>
+                </div>
+              `
+          }
+        </div>
+      `;
+    };
+
+    const renderFormationTab = () => `
+      <div class="barracks-formation-layout">
+        <div class="barracks-stage-preview" aria-label="Xem trước đội hình liên kết">
+          <div class="barracks-stage-label">XEM TRƯỚC ĐỘI HÌNH LIÊN KẾT (${deployedCount}/2 Lính Phụ)</div>
+          <svg class="barracks-link-svg" viewBox="0 0 600 210" preserveAspectRatio="none" aria-hidden="true">
+            ${
+              backTroop
+                ? `<line x1="175" y1="88" x2="300" y2="128" class="barracks-link-line active" />`
+                : `<line x1="175" y1="88" x2="300" y2="128" class="barracks-link-line" />`
+            }
+            ${
+              frontTroop
+                ? `<line x1="300" y1="128" x2="435" y2="162" class="barracks-link-line active" />`
+                : `<line x1="300" y1="128" x2="435" y2="162" class="barracks-link-line" />`
+            }
+          </svg>
+          <div class="barracks-preview-unit back${backTroop ? ' active' : ''}">
+            ${
+              backTroop
+                ? `<div class="troop-sprite-box preview" style="${this.getTroopSpriteStyle(backTroop.row, 0)}"></div>
+                   <span class="preview-tag">${backTroop.shortName} Lv.${backTroop.level}</span>`
+                : `<div class="preview-empty">Hàng Sau<br/>Trống</div>`
+            }
+          </div>
+          <div class="barracks-preview-unit hero">
+            <img class="preview-hero-img" src="assets/characters/${heroClass.spriteKey}_idle.png" alt="${heroClass.name}" onerror="this.style.display='none'" />
+            <span class="preview-tag hero-tag">${heroClass.emblem} ${heroClass.name} (Chính)</span>
+          </div>
+          <div class="barracks-preview-unit front${frontTroop ? ' active' : ''}">
+            ${
+              frontTroop
+                ? `<div class="troop-sprite-box preview" style="${this.getTroopSpriteStyle(frontTroop.row, 0)}"></div>
+                   <span class="preview-tag">${frontTroop.shortName} Lv.${frontTroop.level}</span>`
+                : `<div class="preview-empty">Hàng Trước<br/>Trống</div>`
+            }
+          </div>
+        </div>
+
+        <div class="barracks-slots-row">
+          ${renderSlotBox(0, 'Lính Phụ 1 (Hàng Trước)', frontTroop)}
+          <button id="btn-barracks-swap" class="btn-mini-bronze barracks-swap-btn" type="button" title="Hoán đổi vị trí 2 lính phụ" ${deployedCount > 0 ? '' : 'disabled'}>
+            ⇄ Đổi
+          </button>
+          ${renderSlotBox(1, 'Lính Phụ 2 (Hàng Sau)', backTroop)}
+        </div>
+
+        <div class="barracks-picker-grid">
+          ${troops
+            .map((t) => {
+              const inFront = t.deployedSlot === 0;
+              const inBack = t.deployedSlot === 1;
+              const isDeployed = inFront || inBack;
+              return `
+                <div class="barracks-pick-card${isDeployed ? ' deployed' : ''}">
+                  <div class="troop-sprite-box picker" style="${this.getTroopSpriteStyle(t.row, 0)}"></div>
+                  <div class="barracks-pick-meta">
+                    <div class="barracks-pick-name">${t.icon} ${t.name}</div>
+                    <div class="barracks-pick-sub">Lv.${t.level} • ${t.roleShort} • HP ${t.stats.maxHp} • ATK ${t.stats.atk}</div>
+                    <div class="barracks-pick-btns">
+                      ${
+                        isDeployed
+                          ? `<span class="barracks-deployed-pill">${inFront ? 'Đang ở Hàng Trước' : 'Đang ở Hàng Sau'}</span>
+                             <button class="btn-mini-bronze danger" type="button" data-remove-slot="${t.deployedSlot}">Gỡ</button>`
+                          : `<button class="btn-mini-bronze${this.selectedFormationSlot === 0 ? ' gold-action' : ''}" type="button" data-assign-slot="0" data-assign-troop="${t.id}">→ Hàng Trước</button>
+                             <button class="btn-mini-bronze${this.selectedFormationSlot === 1 ? ' gold-action' : ''}" type="button" data-assign-slot="1" data-assign-troop="${t.id}">→ Hàng Sau</button>`
+                      }
+                    </div>
+                  </div>
+                </div>
+              `;
+            })
+            .join('')}
+        </div>
+      </div>
+    `;
+
+    this.modalContentEl.innerHTML = `
+      <div class="panel-modal-header">
+        <div>
+          <h2 class="panel-modal-title">🛡 DOANH TRẠI <span class="city-modal-lv-pill${flashId === 'barracks' ? ' city-levelup-flash' : ''}">Lv.${bState.level}/${bState.maxLevel}</span></h2>
+          <p class="panel-modal-sub">${bState.shortDesc} Giới hạn huấn luyện hiện tại: <strong>Lv.${maxTrainLevel}</strong></p>
+        </div>
+        <div class="panel-modal-header-right">
+          <span class="prog-pill gold">💰 ${Math.floor(this.cityManager.progress.gold || 0).toLocaleString('vi-VN')} Vàng</span>
+          <button id="btn-city-modal-close" class="btn-modal-close" type="button" aria-label="Đóng">✕</button>
+        </div>
+      </div>
+
+      <div class="city-bldg-upgrade-strip${flashId === 'barracks' ? ' city-levelup-flash' : ''}">
+        <div class="city-strip-info">
+          <strong>Cấp Doanh Trại: Lv.${bState.level} • Đội hình: ${deployedCount}/2 lính phụ</strong>
+          <span>Tòa Thị Chính: Lv.${bState.townHallLevel} • Nâng Doanh Trại để mở giới hạn huấn luyện lính</span>
+        </div>
+        <button id="btn-barracks-upgrade" class="btn-mini-bronze gold-action" type="button" ${bState.canUpgrade ? '' : 'disabled'}>
+          ${
+            bState.isMax
+              ? 'Đã tối đa'
+              : bState.blockedByTownHall
+                ? `Cần Tòa Thị Chính Lv.${bState.level + 1}`
+                : !bState.canAfford
+                  ? `Thiếu Vàng (cần ${bState.upgradeCostGold}V)`
+                  : `⬆ Nâng Lv.${bState.level + 1} (💰 ${bState.upgradeCostGold})`
+          }
+        </button>
+      </div>
+
+      <div class="campaign-tabs barracks-tabs" role="tablist" aria-label="Quản lý Doanh Trại">
+        <button id="btn-barracks-tab-roster" class="campaign-tab-btn${this.barracksActiveTab === 'roster' ? ' active' : ''}" type="button" role="tab" aria-selected="${this.barracksActiveTab === 'roster'}">
+          🪖 Doanh Trại (Danh sách Binh lính)
+        </button>
+        <button id="btn-barracks-tab-formation" class="campaign-tab-btn${this.barracksActiveTab === 'formation' ? ' active' : ''}" type="button" role="tab" aria-selected="${this.barracksActiveTab === 'formation'}">
+          ⚔ Đội Hình Trận Đấu (${deployedCount}/2)
+        </button>
+      </div>
+
+      ${this.barracksActiveTab === 'roster' ? renderRosterTab() : renderFormationTab()}
+
+      <div class="panel-modal-footer between">
+        <span class="upgrade-feedback${isError ? ' error' : ''}">${feedbackText || 'Chọn tối đa 2 loại binh lính khác nhau để đồng hành trong trận đấu.'}</span>
+        <button id="btn-city-modal-done" class="btn-secondary-bronze" type="button">Đóng</button>
+      </div>
+    `;
+
+    this.bindModalClose();
+    document.getElementById('btn-city-modal-done').onclick = () => {
+      if (this.audio) this.audio.playUiClick();
+      this.closeBuildingModal();
+    };
+    document.getElementById('btn-barracks-upgrade').onclick = () =>
+      this.handleUpgradeBuilding('barracks');
+
+    const tabRoster = document.getElementById('btn-barracks-tab-roster');
+    const tabFormation = document.getElementById('btn-barracks-tab-formation');
+    if (tabRoster) {
+      tabRoster.onclick = () => {
+        if (this.audio) this.audio.playUiClick();
+        this.barracksActiveTab = 'roster';
+        this.renderBarracksModal();
+      };
+    }
+    if (tabFormation) {
+      tabFormation.onclick = () => {
+        if (this.audio) this.audio.playUiClick();
+        this.barracksActiveTab = 'formation';
+        this.renderBarracksModal();
+      };
+    }
+
+    const trainBtns = this.modalContentEl.querySelectorAll('[data-train-troop]');
+    for (const btn of trainBtns) {
+      btn.addEventListener('click', () => {
+        this.handleTrainTroop(btn.dataset.trainTroop);
+      });
+    }
+
+    const slotCards = this.modalContentEl.querySelectorAll('[data-select-slot]');
+    for (const card of slotCards) {
+      card.addEventListener('click', (event) => {
+        if (event.target.closest('[data-remove-slot]')) return;
+        if (this.audio) this.audio.playUiClick();
+        this.selectedFormationSlot = Number(card.dataset.selectSlot);
+        this.renderBarracksModal();
+      });
+    }
+
+    const assignBtns = this.modalContentEl.querySelectorAll('[data-assign-troop]');
+    for (const btn of assignBtns) {
+      btn.addEventListener('click', () => {
+        this.handleAssignTroopSlot(Number(btn.dataset.assignSlot), btn.dataset.assignTroop);
+      });
+    }
+
+    const removeBtns = this.modalContentEl.querySelectorAll('[data-remove-slot]');
+    for (const btn of removeBtns) {
+      btn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        this.handleAssignTroopSlot(Number(btn.dataset.removeSlot), null);
+      });
+    }
+
+    const swapBtn = document.getElementById('btn-barracks-swap');
+    if (swapBtn) {
+      swapBtn.onclick = () => this.handleSwapFormation();
+    }
+  }
+
+  handleTrainTroop(troopId) {
+    const res = this.cityManager.trainTroop(troopId);
+    if (!res.ok) {
+      this.renderBarracksModal(res.reason, true);
+      return;
+    }
+    if (this.audio) this.audio.playUpgrade();
+    const msg = `✓ Huấn luyện ${res.troopName} lên Lv.${res.newLevel}! (HP ${res.nextStats.maxHp} • ATK ${res.nextStats.atk} • DEF ${res.nextStats.def})`;
+    this.showToast(msg, false);
+    if (this.callbacks.onCityChanged) this.callbacks.onCityChanged();
+    if (this.activeBuildingId === 'barracks') {
+      this.renderBarracksModal(msg, false, `troop_${troopId}`);
+    }
+  }
+
+  handleAssignTroopSlot(slotIndex, troopIdOrNull) {
+    const res = this.cityManager.setTroopFormationSlot(slotIndex, troopIdOrNull);
+    if (!res.ok) {
+      this.renderBarracksModal(res.reason, true);
+      return;
+    }
+    if (this.audio) this.audio.playUiClick();
+    const slotName = slotIndex === 0 ? 'Lính Phụ 1 (Hàng Trước)' : 'Lính Phụ 2 (Hàng Sau)';
+    const msg = res.troopId
+      ? `✓ Đã xếp ${res.troopName} vào ${slotName}!`
+      : `Đã gỡ ${res.removedName || 'binh lính'} khỏi ${slotName}.`;
+    this.showToast(msg, false);
+    if (this.callbacks.onCityChanged) this.callbacks.onCityChanged();
+    if (this.activeBuildingId === 'barracks') {
+      this.renderBarracksModal(msg, false);
+    }
+  }
+
+  handleSwapFormation() {
+    this.cityManager.swapTroopFormation();
+    if (this.audio) this.audio.playUiClick();
+    const msg = '⇄ Đã hoán đổi vị trí Hàng Trước và Hàng Sau!';
+    this.showToast(msg, false);
+    if (this.callbacks.onCityChanged) this.callbacks.onCityChanged();
+    if (this.activeBuildingId === 'barracks') {
+      this.renderBarracksModal(msg, false);
+    }
   }
 }

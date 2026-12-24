@@ -20,7 +20,15 @@ import {
 import {
   grantHeroExp,
   sanitizeCityState,
+  sanitizeTroopsState,
 } from '../data/progression.js';
+import {
+  TROOP_LIST,
+  TROOP_TRAINING_CONFIG,
+  getTroopById,
+  getTroopEffectiveStats,
+  getTroopTrainCost,
+} from '../data/troops.js';
 
 export class CityManager {
   constructor(progress, { onPersist, getClassData } = {}) {
@@ -40,7 +48,152 @@ export class CityManager {
     if (!this.progress.city || typeof this.progress.city !== 'object') {
       this.progress.city = sanitizeCityState(null);
     }
+    if (!this.progress.city.buildings.barracks) {
+      this.progress.city.buildings.barracks = 1;
+    }
     return this.progress.city;
+  }
+
+  getTroopsData() {
+    if (!this.progress) return sanitizeTroopsState(null);
+    if (!this.progress.troops || typeof this.progress.troops !== 'object') {
+      this.progress.troops = sanitizeTroopsState(null);
+    } else {
+      this.progress.troops = sanitizeTroopsState(this.progress.troops);
+    }
+    return this.progress.troops;
+  }
+
+  getTroopFormation() {
+    return [...this.getTroopsData().formation];
+  }
+
+  getTroopState(troopId) {
+    const troop = getTroopById(troopId);
+    if (!troop) return null;
+    const city = this.getCity();
+    const troopsData = this.getTroopsData();
+    const barracksLevel = city.buildings.barracks || 1;
+    const barracksCfg = getBuildingLevelConfig('barracks', barracksLevel);
+    const maxTrainLevel = barracksCfg?.troopMaxLevel || 5;
+    const level = troopsData.levels[troopId] || 1;
+    const stats = getTroopEffectiveStats(troopId, level);
+    const isMax = level >= TROOP_TRAINING_CONFIG.maxLevel;
+    const nextStats = isMax ? null : getTroopEffectiveStats(troopId, level + 1);
+    const trainCostGold = isMax ? null : getTroopTrainCost(troopId, level);
+    const blockedByBarracks = !isMax && level >= maxTrainLevel;
+    const canAfford = trainCostGold !== null && (this.progress.gold || 0) >= trainCostGold;
+    const deployedSlot = troopsData.formation.indexOf(troopId);
+
+    return {
+      ...troop,
+      level,
+      maxLevel: TROOP_TRAINING_CONFIG.maxLevel,
+      maxTrainLevel,
+      barracksLevel,
+      stats,
+      nextStats,
+      isMax,
+      blockedByBarracks,
+      trainCostGold,
+      canAfford,
+      canTrain: !isMax && !blockedByBarracks && canAfford,
+      deployedSlot,
+    };
+  }
+
+  getAllTroopStates() {
+    return TROOP_LIST.map((t) => this.getTroopState(t.id));
+  }
+
+  trainTroop(troopId) {
+    const state = this.getTroopState(troopId);
+    if (!state) return { ok: false, reason: 'Không tìm thấy binh lính.' };
+    if (state.isMax) {
+      return { ok: false, reason: `${state.name} đã đạt cấp tối đa!` };
+    }
+    if (state.blockedByBarracks) {
+      return {
+        ok: false,
+        reason: `Cần nâng cấp Doanh Trại lên Lv.${state.barracksLevel + 1} để huấn luyện vượt Lv.${state.maxTrainLevel}!`,
+      };
+    }
+    if (!state.canAfford) {
+      return {
+        ok: false,
+        reason: `Không đủ Vàng! Cần ${state.trainCostGold} Vàng để huấn luyện ${state.name}.`,
+      };
+    }
+
+    const troopsData = this.getTroopsData();
+    this.progress.gold = (this.progress.gold || 0) - state.trainCostGold;
+    troopsData.levels[troopId] = state.level + 1;
+    this.persist();
+
+    return {
+      ok: true,
+      troopId,
+      troopName: state.name,
+      prevLevel: state.level,
+      newLevel: state.level + 1,
+      costGold: state.trainCostGold,
+      nextStats: getTroopEffectiveStats(troopId, state.level + 1),
+    };
+  }
+
+  setTroopFormationSlot(slotIndex, troopIdOrNull) {
+    const slot = Number(slotIndex);
+    if (slot !== 0 && slot !== 1) {
+      return { ok: false, reason: 'Vị trí đội hình không hợp lệ.' };
+    }
+    const troopsData = this.getTroopsData();
+    if (!troopIdOrNull) {
+      const removedId = troopsData.formation[slot];
+      troopsData.formation[slot] = null;
+      this.persist();
+      const removedTroop = removedId ? getTroopById(removedId) : null;
+      return {
+        ok: true,
+        slot,
+        troopId: null,
+        removedName: removedTroop?.name || null,
+        formation: [...troopsData.formation],
+      };
+    }
+
+    const troop = getTroopById(troopIdOrNull);
+    if (!troop) {
+      return { ok: false, reason: 'Binh lính không hợp lệ.' };
+    }
+    const otherSlot = slot === 0 ? 1 : 0;
+    if (troopsData.formation[otherSlot] === troopIdOrNull) {
+      return {
+        ok: false,
+        reason: `${troop.name} đã có trong đội hình! Mỗi loại chỉ được mang 1 lần.`,
+      };
+    }
+
+    troopsData.formation[slot] = troopIdOrNull;
+    this.persist();
+    return {
+      ok: true,
+      slot,
+      troopId: troopIdOrNull,
+      troopName: troop.name,
+      formation: [...troopsData.formation],
+    };
+  }
+
+  swapTroopFormation() {
+    const troopsData = this.getTroopsData();
+    const tmp = troopsData.formation[0];
+    troopsData.formation[0] = troopsData.formation[1];
+    troopsData.formation[1] = tmp;
+    this.persist();
+    return {
+      ok: true,
+      formation: [...troopsData.formation],
+    };
   }
 
   getSoulPoints() {
@@ -539,6 +692,9 @@ export class CityManager {
     const techs = this.getAllTechStates();
     const researchableCount = techs.filter((t) => t.canResearchSoul).length;
     const townHallUpgrade = this.getBuildingState('town_hall', now);
+    const barracksUpgrade = this.getBuildingState('barracks', now);
+    const formation = this.getTroopFormation();
+    const emptySlots = formation.filter((id) => !id).length;
 
     return {
       townHall: {
@@ -557,6 +713,11 @@ export class CityManager {
       academy: {
         researchableCount,
         showRedDot: researchableCount > 0,
+      },
+      barracks: {
+        emptySlots,
+        canUpgrade: Boolean(barracksUpgrade?.canUpgrade),
+        showRedDot: emptySlots > 0 || Boolean(barracksUpgrade?.canUpgrade),
       },
     };
   }

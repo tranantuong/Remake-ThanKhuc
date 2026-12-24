@@ -24,6 +24,8 @@ const EFFECT_COLORS = {
   evasion_buff: '#38bdf8',
   freeze: '#78eaff',
   superconduct: '#c997ff',
+  taunt: '#fbbf24',
+  def_buff: '#93c5fd',
 };
 
 function clamp(val, min, max) {
@@ -86,6 +88,7 @@ export class CombatEngine {
     this.skills = [];
     this.player = null;
     this.companion = null;
+    this.troops = [];
     this.enemies = [];
     this.getSelectedEnemy = callbacks.getSelectedEnemy || (() => null);
     this.setSelectedEnemy = callbacks.setSelectedEnemy || (() => {});
@@ -195,6 +198,9 @@ export class CombatEngine {
     // Phase 1: Dash In (220ms ease-out) with dust + afterimages
     attacker.isAttackingForeground = true;
     this.emitDashDust(attacker.x, attacker.y, dashDir);
+    if (attacker.spritePlayer && typeof attacker.spritePlayer.hasLoadedImage === 'function' && attacker.spritePlayer.hasLoadedImage('run')) {
+      attacker.spritePlayer.play('run', { restart: true });
+    }
     attacker.dashState = {
       phase: MELEE_PHASES.DASH_IN,
       fromX: attacker.x,
@@ -227,6 +233,9 @@ export class CombatEngine {
             this.schedule(() => {
               if (!this.isActiveSession(sid)) return;
               const prevGhosts = attacker.dashState?.afterimages || [];
+              if (attacker.spritePlayer && typeof attacker.spritePlayer.hasLoadedImage === 'function' && attacker.spritePlayer.hasLoadedImage('run')) {
+                attacker.spritePlayer.play('run', { restart: true });
+              }
               attacker.dashState = {
                 phase: MELEE_PHASES.RETURN,
                 fromX: attacker.x,
@@ -263,6 +272,9 @@ export class CombatEngine {
     this.sessionId += 1;
     this.clearTimers();
     this.resetEntityPosition(this.player);
+    for (const troop of this.troops || []) {
+      this.resetEntityPosition(troop);
+    }
     for (const enemy of this.enemies || []) {
       this.resetEntityPosition(enemy);
     }
@@ -272,7 +284,7 @@ export class CombatEngine {
     }
   }
 
-  startBattle({ classData, stageData, player, companion, enemies }) {
+  startBattle({ classData, stageData, player, companion, troops = [], enemies }) {
     this.abort();
     const sid = this.sessionId;
 
@@ -281,7 +293,19 @@ export class CombatEngine {
     this.skills = getClassSkills(classData.id);
     this.player = player;
     this.companion = companion;
+    this.troops = Array.isArray(troops) ? troops : [];
     this.enemies = enemies;
+
+    for (const troop of this.troops) {
+      troop.statuses = [];
+      troop.turnCounter = 0;
+      troop.shieldHp = 0;
+      troop.isDefeated = false;
+      troop.impactFlash = 0;
+      if (typeof troop.homeX !== 'number') troop.homeX = troop.x;
+      if (typeof troop.homeY !== 'number') troop.homeY = troop.y;
+      this.resetEntityPosition(troop);
+    }
 
     this.player.statuses = [];
     this.player.isDying = false;
@@ -355,7 +379,14 @@ export class CombatEngine {
 
     // Resolve DoTs on player at start of player turn
     const dotLogs = this.processDotEffects(this.player);
-    tickDownStatuses(this.player, ['shield', 'crit_buff', 'evasion_buff', 'armor_break']);
+    tickDownStatuses(this.player, ['shield', 'crit_buff', 'evasion_buff', 'armor_break', 'def_buff']);
+    for (const troop of this.troops || []) {
+      if (troop.hp <= 0 || troop.isDefeated) continue;
+      tickDownStatuses(troop, ['shield', 'taunt', 'def_buff']);
+      if (!getStatus(troop, 'shield')) {
+        troop.shieldHp = 0;
+      }
+    }
 
     this.emitHudSync();
 
@@ -963,7 +994,7 @@ export class CombatEngine {
         if (this.getAliveEnemies().length === 0) {
           this.schedule(() => this.checkResult(sid), 380, sid);
         } else {
-          this.schedule(() => this.runEnemyTurn(sid), 320, sid);
+          this.schedule(() => this.runTroopsAction(sid), 280, sid);
         }
       },
     });
@@ -982,7 +1013,7 @@ export class CombatEngine {
     const target = this.ensureValidTarget();
 
     if (!comp || !target) {
-      this.schedule(() => this.runEnemyTurn(sid), 240, sid);
+      this.schedule(() => this.runTroopsAction(sid), 200, sid);
       return;
     }
 
@@ -1108,10 +1139,413 @@ export class CombatEngine {
         if (this.getAliveEnemies().length === 0) {
           this.schedule(() => this.checkResult(sid), 360, sid);
         } else {
-          this.schedule(() => this.runEnemyTurn(sid), 300, sid);
+          this.schedule(() => this.runTroopsAction(sid), 240, sid);
         }
       },
     });
+  }
+
+  getAliveTroops() {
+    return (this.troops || []).filter((t) => t && t.hp > 0 && !t.isDefeated);
+  }
+
+  runTroopsAction(sid) {
+    if (!this.isActiveSession(sid)) return;
+    if (this.getAliveEnemies().length === 0 || this.player.hp <= 0) {
+      this.checkResult(sid);
+      return;
+    }
+    const queue = this.getAliveTroops().sort((a, b) => (b.speed || 100) - (a.speed || 100));
+    if (queue.length === 0) {
+      this.schedule(() => this.runEnemyTurn(sid), 220, sid);
+      return;
+    }
+    this.processTroopQueue(queue, 0, sid);
+  }
+
+  processTroopQueue(queue, index, sid) {
+    if (!this.isActiveSession(sid)) return;
+    if (this.getAliveEnemies().length === 0 || this.player.hp <= 0 || index >= queue.length) {
+      if (this.getAliveEnemies().length === 0 || this.player.hp <= 0) {
+        this.schedule(() => this.checkResult(sid), 320, sid);
+      } else {
+        this.schedule(() => this.runEnemyTurn(sid), 280, sid);
+      }
+      return;
+    }
+
+    const troop = queue[index];
+    if (!troop || troop.hp <= 0 || troop.isDefeated) {
+      this.processTroopQueue(queue, index + 1, sid);
+      return;
+    }
+
+    troop.turnCounter = (troop.turnCounter || 0) + 1;
+    const cycle = troop.skill?.cycleTurns || 2;
+    const useSpecial = troop.turnCounter % cycle === 0;
+    const nextStep = () => {
+      if (!this.isActiveSession(sid)) return;
+      this.schedule(() => this.processTroopQueue(queue, index + 1, sid), 240, sid);
+    };
+
+    if (useSpecial && troop.skill) {
+      this.executeTroopSkill(troop, sid, nextStep);
+    } else {
+      this.executeTroopBasicAttack(troop, sid, nextStep);
+    }
+  }
+
+  executeTroopBasicAttack(troop, sid, onDone) {
+    const target = this.ensureValidTarget();
+    if (!target) {
+      onDone();
+      return;
+    }
+    const basic = troop.basicAttack || {
+      name: 'Tấn công',
+      multiplier: 0.9,
+      vfxKey: 'slash_fire',
+      vfxType: 'slash',
+      vfxColor: troop.palette?.primary || '#e2e8f0',
+    };
+
+    this.emitTicker(`${troop.name} đánh thường "${basic.name}" lên ${target.name}!`);
+    if (!this.isMeleeAttack(troop, basic)) {
+      this.emitProjectile({
+        fromX: troop.x + 28,
+        fromY: troop.y - 82 * troop.scale,
+        toX: target.x,
+        toY: target.y - 76 * target.scale,
+        color: basic.vfxColor,
+        secondaryColor: troop.palette?.accent || '#ffffff',
+        element: troop.troopId === 'five_elements_mage' ? 'ice' : 'fire',
+        duration: 0.22,
+      });
+    }
+
+    this.executeEntityAttack({
+      attacker: troop,
+      target,
+      animState: 'attack',
+      skill: basic,
+      sid,
+      onHitFrame: () => {
+        if (!this.isActiveSession(sid) || target.hp <= 0) return;
+        const result = this.calculateDamage(troop, target, basic, { grade: 'NONE', multiplier: 1.0 });
+        target.hp = Math.max(0, target.hp - result.damage);
+        target.impactFlash = 0.85;
+        this.gainBossRageOnHit(target);
+        this.stats.totalDamage += result.damage;
+        if (result.isCrit) this.stats.crits += 1;
+
+        this.emitSfx('hit', { isCrit: result.isCrit });
+        this.emitVfx(basic.vfxKey, basic.vfxType, target.x, target.y, basic.vfxColor, 0.78, {
+          isCrit: result.isCrit,
+        });
+        if (target.hp > 0) {
+          target.spritePlayer.play('hurt', { restart: true, returnTo: 'idle' });
+        } else {
+          this.triggerEntityDeath(target);
+          this.emitFloatingText(target.x, target.y - 84, 'HẠ GỤC!', '#ff8a65', 22, { variant: 'crit' });
+        }
+        this.emitShake(3.8, 0.12);
+        this.emitFloatingText(
+          target.x,
+          target.y - (target.headHeight || 150) * target.scale - 6,
+          `${result.isCrit ? 'CRIT ' : ''}-${result.damage}`,
+          troop.palette?.accent || '#ffe082',
+          result.isCrit ? 24 : 20,
+          { variant: result.isCrit ? 'crit' : 'normal' }
+        );
+        this.emitHudSync();
+      },
+      onFinish: onDone,
+    });
+  }
+
+  executeTroopSkill(troop, sid, onDone) {
+    const sk = troop.skill;
+    this.emitTicker(`✦ ${troop.name} thi triển "${sk.name}"!`);
+    this.emitFloatingText(
+      troop.x,
+      troop.y - (troop.headHeight || 150) * troop.scale - 26,
+      sk.callout || `${sk.name}!`,
+      troop.palette?.accent || '#ffe082',
+      21,
+      { variant: 'perfect' }
+    );
+
+    if (sk.type === 'shield_taunt') {
+      const anim = troop.spritePlayer?.hasLoadedImage('prepare') ? 'prepare' : 'cast';
+      let applied = false;
+      const applyShieldTaunt = () => {
+        if (applied || !this.isActiveSession(sid)) return;
+        applied = true;
+        const shieldAmt = Math.round(troop.maxHp * (sk.shieldHpPct || 0.3));
+        troop.shieldHp = Math.max(troop.shieldHp || 0, shieldAmt);
+        upsertStatus(troop, {
+          type: 'shield',
+          label: 'Khiên Thép',
+          value: sk.damageReduction || 0.35,
+          duration: 1,
+        });
+        upsertStatus(troop, {
+          type: 'taunt',
+          label: 'Khiêu Khích',
+          value: 1,
+          duration: sk.tauntTurns || 1,
+        });
+        this.emitSfx('skill', { vfxType: 'shield', isPerfect: true });
+        this.emitVfx(sk.vfxKey, 'shield', troop.x, troop.y, sk.vfxColor, 0.9, { isPerfect: true });
+        this.emitFloatingText(troop.x, troop.y - 122, `KHIÊN +${shieldAmt}`, '#ffe082', 19, { variant: 'status' });
+        this.emitFloatingText(troop.x, troop.y - 146, 'KHIÊU KHÍCH!', '#fbbf24', 18, { variant: 'status' });
+        this.emitHudSync();
+      };
+      troop.spritePlayer.play(anim, {
+        restart: true,
+        returnTo: 'idle',
+        onHitFrame: applyShieldTaunt,
+        onComplete: () => {
+          applyShieldTaunt();
+          onDone();
+        },
+      });
+      return;
+    }
+
+    if (sk.type === 'team_heal_def') {
+      troop.spritePlayer.play('cast', {
+        restart: true,
+        returnTo: 'idle',
+        onHitFrame: () => {
+          if (!this.isActiveSession(sid)) return;
+          const allies = [this.player, ...this.getAliveTroops()];
+          this.emitSfx('skill', { vfxType: 'shield', isPerfect: true });
+          for (const ally of allies) {
+            if (!ally || ally.hp <= 0) continue;
+            const healAmt = Math.round(ally.maxHp * (sk.healPct || 0.15));
+            ally.hp = Math.min(ally.maxHp, ally.hp + healAmt);
+            upsertStatus(ally, {
+              type: 'def_buff',
+              label: '+10% Thủ',
+              value: sk.defBuffPct || 0.1,
+              duration: sk.defBuffTurns || 2,
+            });
+            this.emitVfx(sk.vfxKey, 'shield', ally.x, ally.y, '#fef08a', 0.72);
+            this.emitFloatingText(
+              ally.x,
+              ally.y - (ally.headHeight || 150) * ally.scale - 14,
+              `+${healAmt} HP`,
+              EFFECT_COLORS.heal,
+              19,
+              { variant: 'heal' }
+            );
+          }
+          this.emitHudSync();
+        },
+        onComplete: onDone,
+      });
+      return;
+    }
+
+    const target = this.ensureValidTarget();
+    if (!target) {
+      onDone();
+      return;
+    }
+
+    if (sk.type === 'double_pierce') {
+      const hitCount = sk.hits || 2;
+      troop.spritePlayer.play('attack', {
+        restart: true,
+        returnTo: 'idle',
+        onHitFrame: () => {
+          if (!this.isActiveSession(sid)) return;
+          for (let h = 0; h < hitCount; h += 1) {
+            this.emitProjectile({
+              fromX: troop.x + 32,
+              fromY: troop.y - 84 * troop.scale - h * 10,
+              toX: target.x,
+              toY: target.y - 78 * target.scale + h * 8,
+              color: sk.vfxColor,
+              secondaryColor: '#ffffff',
+              element: 'ice',
+              duration: 0.16 + h * 0.08,
+            });
+            if (target.hp <= 0) continue;
+            const hitSkill = {
+              multiplier: sk.multiplierPerHit || 0.95,
+              armorPen: sk.armorPen || 0.25,
+            };
+            const res = this.calculateDamage(troop, target, hitSkill, { grade: 'NONE', multiplier: 1.0 });
+            target.hp = Math.max(0, target.hp - res.damage);
+            target.impactFlash = 0.9;
+            this.gainBossRageOnHit(target);
+            this.stats.totalDamage += res.damage;
+            if (res.isCrit) this.stats.crits += 1;
+            this.emitFloatingText(
+              target.x + (h === 0 ? -18 : 20),
+              target.y - (target.headHeight || 150) * target.scale - 6 - h * 24,
+              `${res.isCrit ? 'CRIT ' : ''}-${res.damage}`,
+              res.isCrit ? '#ffe066' : '#86efac',
+              res.isCrit ? 26 : 21,
+              { variant: res.isCrit ? 'crit' : 'normal' }
+            );
+          }
+          this.emitSfx('skill', { vfxType: 'arrow_rain', isCrit: true });
+          this.emitSfx('hit', { isCrit: true });
+          this.emitVfx(sk.vfxKey, 'arrow_rain', target.x, target.y, sk.vfxColor, 0.98, { isCrit: true });
+          if (target.hp > 0) {
+            target.spritePlayer.play('hurt', { restart: true, returnTo: 'idle' });
+          } else {
+            this.triggerEntityDeath(target);
+            this.emitFloatingText(target.x, target.y - 84, 'HẠ GỤC!', '#ff8a65', 22, { variant: 'crit' });
+          }
+          this.emitShake(6, 0.16);
+          this.emitHudSync();
+        },
+        onComplete: onDone,
+      });
+      return;
+    }
+
+    // five_elements_mage: elemental_orbs
+    const elements = sk.elements || ['fire', 'ice', 'lightning'];
+    const chosenElement = elements[Math.floor(Math.random() * elements.length)];
+    const elMeta = ELEMENT_META[chosenElement] || ELEMENT_META.fire;
+    troop.spritePlayer.play('cast', {
+      restart: true,
+      returnTo: 'idle',
+      onHitFrame: () => {
+        if (!this.isActiveSession(sid)) return;
+        const orbCount = sk.orbCount || 5;
+        for (let i = 0; i < orbCount; i += 1) {
+          const orbEl = elements[i % elements.length];
+          const orbMeta = ELEMENT_META[orbEl] || elMeta;
+          this.emitProjectile({
+            fromX: troop.x + 26,
+            fromY: troop.y - 78 * troop.scale + (i - 2) * 14,
+            toX: target.x + (i - 2) * 8,
+            toY: target.y - 76 * target.scale,
+            color: orbMeta.color,
+            secondaryColor: '#ffffff',
+            element: orbEl,
+            duration: 0.18 + i * 0.04,
+          });
+        }
+        if (target.hp <= 0) return;
+        const res = this.calculateDamage(troop, target, { multiplier: sk.multiplier || 1.55 }, {
+          grade: 'NONE',
+          multiplier: 1.0,
+        });
+        target.hp = Math.max(0, target.hp - res.damage);
+        target.impactFlash = 0.95;
+        this.gainBossRageOnHit(target);
+        this.stats.totalDamage += res.damage;
+        if (res.isCrit) this.stats.crits += 1;
+
+        this.emitSfx('skill', { vfxType: sk.vfxType, isCrit: res.isCrit });
+        this.emitSfx('hit', { isCrit: res.isCrit });
+        this.emitVfx(sk.vfxKey, elMeta.vfxType || 'fire_burst', target.x, target.y, elMeta.color, 1.0, {
+          isCrit: res.isCrit,
+        });
+        this.emitFloatingText(
+          target.x,
+          target.y - (target.headHeight || 150) * target.scale - 6,
+          `${elMeta.label.toUpperCase()} -${res.damage}`,
+          elMeta.accentColor || elMeta.color,
+          res.isCrit ? 26 : 22,
+          { variant: res.isCrit ? 'crit' : 'normal' }
+        );
+
+        if (target.hp > 0) {
+          target.spritePlayer.play('hurt', { restart: true, returnTo: 'idle' });
+          if (Math.random() < (sk.markChance || 0.4)) {
+            this.applyElementalHit(target, chosenElement, { isUltimate: false });
+          }
+        } else {
+          this.triggerEntityDeath(target);
+          this.emitFloatingText(target.x, target.y - 84, 'HẠ GỤC!', '#ff8a65', 22, { variant: 'crit' });
+        }
+        this.emitShake(6.5, 0.18);
+        this.emitHudSync();
+      },
+      onComplete: onDone,
+    });
+  }
+
+  pickEnemyTarget() {
+    const aliveTroops = this.getAliveTroops();
+    const taunter = aliveTroops.find((t) => getStatus(t, 'taunt'));
+    if (taunter) return taunter;
+
+    const candidates = [{ unit: this.player, weight: 48 }];
+    for (const t of aliveTroops) {
+      candidates.push({ unit: t, weight: t.slotIndex === 0 ? 38 : 14 });
+    }
+    const totalW = candidates.reduce((sum, c) => sum + c.weight, 0);
+    let roll = Math.random() * totalW;
+    for (const c of candidates) {
+      roll -= c.weight;
+      if (roll <= 0) return c.unit;
+    }
+    return this.player;
+  }
+
+  applyDamageToAlly(target, rawDamage) {
+    let remaining = Math.max(1, Math.round(rawDamage));
+    let absorbed = 0;
+
+    if (target.shieldHp && target.shieldHp > 0) {
+      absorbed = Math.min(target.shieldHp, remaining);
+      target.shieldHp -= absorbed;
+      remaining -= absorbed;
+      if (target.shieldHp <= 0) {
+        target.shieldHp = 0;
+      }
+      this.emitFloatingText(
+        target.x,
+        target.y - (target.headHeight || 150) * target.scale - 32,
+        `HẤP THỤ -${absorbed}`,
+        '#ffe082',
+        18,
+        { variant: 'status' }
+      );
+    }
+
+    target.hp = Math.max(0, target.hp - remaining);
+    target.impactFlash = 1.0;
+
+    if (target.kind === 'player') {
+      target.rage = clamp(
+        target.rage + COMBAT_CONSTANTS.rageOnHitTaken,
+        0,
+        target.maxRage
+      );
+      if (target.hp > 0) {
+        target.spritePlayer.play('hurt', { restart: true, returnTo: 'idle' });
+      } else {
+        this.triggerEntityDeath(target);
+      }
+    } else if (target.kind === 'troop') {
+      if (target.hp > 0) {
+        target.spritePlayer.play('hurt', { restart: true, returnTo: 'idle' });
+      } else {
+        target.isDefeated = true;
+        target.shieldHp = 0;
+        target.statuses = [];
+        target.spritePlayer.play('hurt', {
+          restart: true,
+          returnTo: null,
+          holdLastFrame: true,
+        });
+        this.emitFloatingText(target.x, target.y - 102, 'NGẤT!', '#fca5a5', 22, {
+          variant: 'crit',
+        });
+      }
+    }
+
+    return { hpDamage: remaining, absorbed };
   }
 
   runEnemyTurn(sid) {
@@ -1225,58 +1659,48 @@ export class CombatEngine {
         duration: 0.72,
       });
 
+      const specialTarget = this.pickEnemyTarget();
       this.executeEntityAttack({
         attacker: enemy,
-        target: this.player,
+        target: specialTarget,
         animState: getSkillAnimState(special),
         skill: special,
         sid,
         onHitFrame: () => {
           if (!this.isActiveSession(sid)) return;
-          const result = this.calculateDamage(enemy, this.player, special, {
+          const result = this.calculateDamage(enemy, specialTarget, special, {
             grade: 'NONE',
             multiplier: 1.0,
           });
-          this.player.hp = Math.max(0, this.player.hp - result.damage);
-          this.player.impactFlash = 1.0;
-          this.player.rage = clamp(
-            this.player.rage + COMBAT_CONSTANTS.rageOnHitTaken,
-            0,
-            this.player.maxRage
-          );
+          const dmgInfo = this.applyDamageToAlly(specialTarget, result.damage);
 
           this.emitSfx('skill', { vfxType: special.vfxType, isCrit: true, isUltimate: true });
           this.emitSfx('hit', { isCrit: true });
           this.emitVfx(
             special.vfxKey,
             special.vfxType,
-            this.player.x,
-            this.player.y,
+            specialTarget.x,
+            specialTarget.y,
             special.vfxColor || '#ff2e5b',
             1.35,
             { isCrit: true, isUltimate: true, flipX: true }
           );
-          if (this.player.hp > 0) {
-            this.player.spritePlayer.play('hurt', { restart: true, returnTo: 'idle' });
-          } else {
-            this.triggerEntityDeath(this.player);
-          }
           this.emitHitstop(COMBAT_CONSTANTS.hitFrameHitstopMs);
           this.emitShake(13, 0.3);
           this.emitFloatingText(
-            this.player.x,
-            this.player.y - 152,
-            `-${result.damage}!`,
+            specialTarget.x,
+            specialTarget.y - 152,
+            dmgInfo.hpDamage > 0 ? `-${dmgInfo.hpDamage}!` : 'ĐỠ ĐÒN!',
             '#ff4f70',
             32,
             { variant: 'crit' }
           );
 
-          if (this.player.hp > 0 && special.effect && Math.random() < special.effect.chance) {
-            upsertStatus(this.player, special.effect);
+          if (specialTarget.hp > 0 && special.effect && Math.random() < special.effect.chance) {
+            upsertStatus(specialTarget, special.effect);
             this.emitFloatingText(
-              this.player.x,
-              this.player.y - 188,
+              specialTarget.x,
+              specialTarget.y - 188,
               special.effect.label.toUpperCase(),
               EFFECT_COLORS[special.effect.type] || '#ff9e80',
               19
@@ -1330,14 +1754,20 @@ export class CombatEngine {
 
     const enemySkill = this.pickEnemySkill(enemy.archetype);
     const enemyAnimState = getSkillAnimState(enemySkill);
-    this.emitTicker(`${enemy.name} dùng "${enemySkill.name}"!`);
+    const targetAlly = this.pickEnemyTarget();
+    const isTaunted = targetAlly.kind === 'troop' && Boolean(getStatus(targetAlly, 'taunt'));
+    this.emitTicker(
+      isTaunted
+        ? `${enemy.name} bị khiêu khích, lao vào đánh ${targetAlly.name}!`
+        : `${enemy.name} dùng "${enemySkill.name}" lên ${targetAlly.name}!`
+    );
 
     if (!this.isMeleeAttack(enemy, enemySkill)) {
       this.emitProjectile({
         fromX: enemy.x - 36,
         fromY: enemy.y - 110,
-        toX: this.player.x,
-        toY: this.player.y - 84,
+        toX: targetAlly.x,
+        toY: targetAlly.y - 84,
         color: enemySkill.vfxColor || '#ff7b3b',
         secondaryColor: '#fff4d1',
         element: enemy.element || 'fire',
@@ -1357,84 +1787,75 @@ export class CombatEngine {
 
     this.executeEntityAttack({
       attacker: enemy,
-      target: this.player,
+      target: targetAlly,
       animState: enemyAnimState,
       skill: enemySkill,
       sid,
       onHitFrame: () => {
         if (!this.isActiveSession(sid)) return;
-        const evBuff = getStatus(this.player, 'evasion_buff');
-        const dodgeChance = Math.min(
-          0.65,
-          (this.player.evasion || 0) + (evBuff ? evBuff.value : 0)
-        );
-        if (Math.random() < dodgeChance) {
-          this.emitFloatingText(
-            this.player.x,
-            this.player.y - 168,
-            'NÉ TRÁNH!',
-            '#67e8f9',
-            24,
-            { variant: 'good' }
+        if (targetAlly.kind === 'player') {
+          const evBuff = getStatus(this.player, 'evasion_buff');
+          const dodgeChance = Math.min(
+            0.65,
+            (this.player.evasion || 0) + (evBuff ? evBuff.value : 0)
           );
-          this.emitTicker(`${this.player.name} nhanh nhẹn né tránh "${enemySkill.name}"!`);
-          if (enemy.isBoss && enemy.hp > 0) {
-            enemy.rage = clamp(
-              (enemy.rage || 0) + (enemy.ragePerTurn || 35),
-              0,
-              enemy.maxRage || COMBAT_CONSTANTS.maxRage
+          if (Math.random() < dodgeChance) {
+            this.emitFloatingText(
+              this.player.x,
+              this.player.y - 168,
+              'NÉ TRÁNH!',
+              '#67e8f9',
+              24,
+              { variant: 'good' }
             );
+            this.emitTicker(`${this.player.name} nhanh nhẹn né tránh "${enemySkill.name}"!`);
+            if (enemy.isBoss && enemy.hp > 0) {
+              enemy.rage = clamp(
+                (enemy.rage || 0) + (enemy.ragePerTurn || 35),
+                0,
+                enemy.maxRage || COMBAT_CONSTANTS.maxRage
+              );
+            }
+            this.emitHudSync();
+            return;
           }
-          this.emitHudSync();
-          return;
         }
 
         const result = this.calculateDamage(
           enemy,
-          this.player,
+          targetAlly,
           enemySkill,
           { grade: 'NONE', multiplier: 1.0 }
         );
-        this.player.hp = Math.max(0, this.player.hp - result.damage);
-        this.player.impactFlash = 1.0;
-        this.player.rage = clamp(
-          this.player.rage + COMBAT_CONSTANTS.rageOnHitTaken,
-          0,
-          this.player.maxRage
-        );
+        const dmgInfo = this.applyDamageToAlly(targetAlly, result.damage);
 
         this.emitSfx('skill', { vfxType: enemySkill.vfxType, isCrit: result.isCrit });
         this.emitSfx('hit', { isCrit: result.isCrit });
         this.emitVfx(
           enemySkill.vfxKey,
           enemySkill.vfxType,
-          this.player.x,
-          this.player.y,
+          targetAlly.x,
+          targetAlly.y,
           enemySkill.vfxColor,
           0.95,
           { isCrit: result.isCrit, flipX: true }
         );
-        if (this.player.hp > 0) {
-          this.player.spritePlayer.play('hurt', { restart: true, returnTo: 'idle' });
-        } else {
-          this.triggerEntityDeath(this.player);
-        }
         this.emitHitstop(result.isCrit ? COMBAT_CONSTANTS.hitFrameHitstopMs : 60);
         this.emitShake(result.isCrit ? 7.5 : 4.5, 0.16);
         this.emitFloatingText(
-          this.player.x,
-          this.player.y - 148,
-          `-${result.damage}`,
+          targetAlly.x,
+          targetAlly.y - (targetAlly.headHeight || 150) * targetAlly.scale - 4,
+          dmgInfo.hpDamage > 0 ? `-${dmgInfo.hpDamage}` : 'CHẶN ĐÒN!',
           '#ff6b6b',
           result.isCrit ? 28 : 23,
           { variant: result.isCrit ? 'crit' : 'normal' }
         );
 
-        if (this.player.hp > 0 && enemySkill.effect && Math.random() < enemySkill.effect.chance) {
-          upsertStatus(this.player, enemySkill.effect);
+        if (targetAlly.hp > 0 && enemySkill.effect && Math.random() < enemySkill.effect.chance) {
+          upsertStatus(targetAlly, enemySkill.effect);
           this.emitFloatingText(
-            this.player.x,
-            this.player.y - 178,
+            targetAlly.x,
+            targetAlly.y - (targetAlly.headHeight || 150) * targetAlly.scale - 32,
             enemySkill.effect.label.toUpperCase(),
             EFFECT_COLORS[enemySkill.effect.type] || '#ff9e80',
             18
@@ -1557,13 +1978,16 @@ export class CombatEngine {
   calculateDamage(attacker, defender, skill, qteResult) {
     const atk = attacker.atk || 60;
     const rawDef = defender.def || 0;
+    const defBuff = getStatus(defender, 'def_buff');
+    const boostedDef = rawDef * (1 + (defBuff ? defBuff.value : 0));
     const armorBreak = getStatus(defender, 'armor_break');
     const superconduct = getStatus(defender, 'superconduct');
+    const armorPen = skill && skill.armorPen ? skill.armorPen : 0;
     const defReduction = Math.min(
-      0.75,
-      (armorBreak ? armorBreak.value : 0) + (superconduct ? superconduct.value : 0)
+      0.85,
+      (armorBreak ? armorBreak.value : 0) + (superconduct ? superconduct.value : 0) + armorPen
     );
-    const effectiveDef = rawDef * (1 - defReduction);
+    const effectiveDef = boostedDef * (1 - defReduction);
 
     const mitigation =
       COMBAT_CONSTANTS.defMitigationBase / (COMBAT_CONSTANTS.defMitigationBase + effectiveDef);

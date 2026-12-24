@@ -13,6 +13,34 @@ export const DEFAULT_CLIP_CONFIG = {
     offsetY: 0,
     blend: 'source-over',
   },
+  run: {
+    frameWidth: 256,
+    frameHeight: 256,
+    frameCount: 1,
+    fps: 8,
+    loop: true,
+    hitFrame: -1,
+    holdLastFrame: false,
+    anchorX: 0.5,
+    anchorY: 0.9,
+    offsetX: 0,
+    offsetY: 0,
+    blend: 'source-over',
+  },
+  prepare: {
+    frameWidth: 256,
+    frameHeight: 256,
+    frameCount: 1,
+    fps: 4,
+    loop: false,
+    hitFrame: -1,
+    holdLastFrame: false,
+    anchorX: 0.5,
+    anchorY: 0.9,
+    offsetX: 0,
+    offsetY: 0,
+    blend: 'source-over',
+  },
   attack: {
     frameWidth: 512,
     frameHeight: 512,
@@ -86,34 +114,37 @@ function normalizeClip(entry, animName, inheritFromIdle = null) {
   let frameCount = validDeclaredCount;
   let frameWidth = Number(meta.frameWidth) > 0 ? Number(meta.frameWidth) : base.frameWidth;
   let frameHeight = Number(meta.frameHeight) > 0 ? Number(meta.frameHeight) : base.frameHeight;
+  const srcX = Number.isFinite(Number(meta.srcX)) ? Math.max(0, Math.floor(Number(meta.srcX))) : 0;
+  const srcY = Number.isFinite(Number(meta.srcY)) ? Math.max(0, Math.floor(Number(meta.srcY))) : 0;
   let isStatic = false;
   let hasSpriteSheet = false;
 
   if (image) {
     const natW = image.naturalWidth || image.width;
     const natH = image.naturalHeight || image.height;
+    const availW = Math.max(0, natW - srcX);
     if (validDeclaredCount > 1) {
-      const resolvedFw = Number(meta.frameWidth) > 0 ? Number(meta.frameWidth) : Math.floor(natW / validDeclaredCount);
+      const resolvedFw = Number(meta.frameWidth) > 0 ? Number(meta.frameWidth) : Math.floor(availW / validDeclaredCount);
       const resolvedFh = Number(meta.frameHeight) > 0 ? Number(meta.frameHeight) : natH;
-      if (resolvedFw > 0 && natW >= resolvedFw * 2) {
+      if (resolvedFw > 0 && availW >= resolvedFw * 2) {
         isStatic = false;
         hasSpriteSheet = true;
         frameWidth = resolvedFw;
         frameHeight = resolvedFh > 0 ? resolvedFh : natH;
-        frameCount = Math.max(1, Math.min(validDeclaredCount, Math.floor(natW / resolvedFw)));
+        frameCount = Math.max(1, Math.min(validDeclaredCount, Math.floor(availW / resolvedFw)));
       } else {
         isStatic = true;
         hasSpriteSheet = false;
         frameCount = 1;
-        frameWidth = natW;
-        frameHeight = natH;
+        frameWidth = Number(meta.frameWidth) > 0 ? Number(meta.frameWidth) : natW;
+        frameHeight = Number(meta.frameHeight) > 0 ? Number(meta.frameHeight) : natH;
       }
     } else {
       isStatic = true;
       hasSpriteSheet = false;
       frameCount = 1;
-      frameWidth = natW;
-      frameHeight = natH;
+      frameWidth = Number(meta.frameWidth) > 0 ? Number(meta.frameWidth) : natW;
+      frameHeight = Number(meta.frameHeight) > 0 ? Number(meta.frameHeight) : natH;
     }
   } else {
     // Missing asset file: keep virtual multi-frame timeline so hitFrame & duration stay accurate
@@ -187,6 +218,8 @@ function normalizeClip(entry, animName, inheritFromIdle = null) {
     image,
     isStatic,
     hasSpriteSheet,
+    srcX,
+    srcY,
     frameWidth,
     frameHeight,
     frameCount,
@@ -478,8 +511,8 @@ export class SpritePlayer {
     const frameIndex = usingActiveSheet
       ? Math.max(0, Math.min(drawClip.frameCount - 1, this.currentFrame))
       : 0;
-    const sx = frameIndex * drawClip.frameWidth;
-    const sy = 0;
+    const sx = (drawClip.srcX || 0) + frameIndex * drawClip.frameWidth;
+    const sy = drawClip.srcY || 0;
     const sw = drawClip.frameWidth;
     const sh = drawClip.frameHeight;
 

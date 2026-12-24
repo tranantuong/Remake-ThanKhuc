@@ -26,6 +26,7 @@ import { DEFAULT_WING_ID, getWingById } from './data/wings.js';
 import { getClassSkills } from './data/skills.js';
 import { generateSpireFloor, getSpireSweepStatus } from './data/spire.js';
 import { STAGES, getStageByNumber } from './data/stages.js';
+import { getTroopById, getTroopEffectiveStats } from './data/troops.js';
 import { BATTLE_STATES, MELEE_PHASES } from './engine/stateMachine.js';
 import { CombatEngine } from './engine/combat.js';
 import { QteController } from './engine/qte.js';
@@ -101,6 +102,7 @@ export class GameApp {
       stage: getStageByNumber(1),
       player: null,
       companion: null,
+      troops: [],
       wingsPlayer: null,
       enemies: [],
       selectedEnemyId: null,
@@ -680,6 +682,7 @@ export class GameApp {
       stageData,
       player: this.state.player,
       companion: this.state.companion,
+      troops: this.state.troops,
       enemies: this.state.enemies,
     });
     this.syncBattleHud();
@@ -731,6 +734,7 @@ export class GameApp {
       stageData,
       player: this.state.player,
       companion: this.state.companion,
+      troops: this.state.troops,
       enemies: this.state.enemies,
     });
     this.syncBattleHud();
@@ -1084,6 +1088,68 @@ export class GameApp {
     this.setupBattleEntitiesForStage(classId, stage);
   }
 
+  createTroopEntity(troopId, slotIndex) {
+    const troopData = getTroopById(troopId);
+    if (!troopData) return null;
+    const slotCfg =
+      (BATTLE_FORMATION.troops && BATTLE_FORMATION.troops[slotIndex]) || {
+        slot: slotIndex,
+        label: slotIndex === 0 ? 'Hàng Sau Trên' : 'Hàng Sau Dưới',
+        x: slotIndex === 0 ? 320 : 178,
+        y: slotIndex === 0 ? 472 : 532,
+        scale: slotIndex === 0 ? 0.96 : 0.98,
+        facing: 'right',
+      };
+    const troopLevel = (this.progress?.troops?.levels && this.progress.troops.levels[troopId]) || 1;
+    const stats = getTroopEffectiveStats(troopId, troopLevel);
+    const troopAnims = this.assetLoader.getTroopAnims(troopData.spriteKey);
+    const troopSprite = new SpritePlayer(troopAnims, 'idle');
+    const attackClip = troopSprite.getClip('attack');
+
+    return {
+      id: `troop_${slotIndex}_${troopData.id}`,
+      troopId: troopData.id,
+      kind: 'troop',
+      isTroop: true,
+      slotIndex,
+      slotLabel: slotCfg.label,
+      name: troopData.name,
+      shortName: troopData.shortName,
+      role: troopData.role,
+      icon: troopData.icon,
+      level: stats.level,
+      maxHp: stats.maxHp,
+      hp: stats.maxHp,
+      shieldHp: 0,
+      atk: stats.atk,
+      def: stats.def,
+      speed: stats.speed,
+      critRate: stats.critRate,
+      critDamage: stats.critDamage,
+      skillDamageMultiplier: 1.0,
+      x: slotCfg.x,
+      y: slotCfg.y,
+      homeX: slotCfg.x,
+      homeY: slotCfg.y,
+      scale: slotCfg.scale,
+      facing: slotCfg.facing || 'right',
+      headHeight: troopData.headHeight || 156,
+      attackType: attackClip?.attackType || troopData.attackType || 'ranged',
+      meleeOffset: attackClip?.meleeOffset || troopData.meleeOffset || 105,
+      isAttackingForeground: false,
+      dashState: { phase: MELEE_PHASES.IDLE, afterimages: [] },
+      palette: troopData.palette,
+      basicAttack: troopData.basicAttack,
+      skill: troopData.skill,
+      turnCounter: 0,
+      statuses: [],
+      isDefeated: false,
+      impactFlash: 0,
+      idlePhase: 0.65 * (slotIndex + 1),
+      spritePlayer: troopSprite,
+    };
+  }
+
   setupBattleEntitiesForStage(classId, stage) {
     const cls = CLASSES[classId] || CLASSES.knight;
     const companionData = getCompanionById(this.selectedCompanionId);
@@ -1141,6 +1207,17 @@ export class GameApp {
     };
 
     this.state.companion = this.createCompanionEntity(companionData);
+
+    const formation = Array.isArray(this.progress?.troops?.formation)
+      ? this.progress.troops.formation
+      : [null, null];
+    this.state.troops = [];
+    for (let slotIdx = 0; slotIdx < 2; slotIdx += 1) {
+      const troopId = formation[slotIdx];
+      if (!troopId) continue;
+      const entity = this.createTroopEntity(troopId, slotIdx);
+      if (entity) this.state.troops.push(entity);
+    }
 
     this.state.enemies = stage.enemies.map((enemyData, idx) => {
       const slot =
@@ -1490,6 +1567,15 @@ export class GameApp {
     }
     if (this.state.wingsPlayer) {
       this.state.wingsPlayer.update(dt);
+    }
+    if (Array.isArray(this.state.troops)) {
+      for (const troop of this.state.troops) {
+        this.updateEntityDash(troop, dt);
+        troop.spritePlayer?.update(dt);
+        if (troop.impactFlash > 0) {
+          troop.impactFlash = Math.max(0, troop.impactFlash - dt * 4.5);
+        }
+      }
     }
     for (const enemy of this.state.enemies) {
       this.updateEntityDash(enemy, dt);

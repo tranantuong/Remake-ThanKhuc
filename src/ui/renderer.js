@@ -14,6 +14,8 @@ const STATUS_BADGE_MAP = {
   shield: { icon: '🛡', label: 'Khiên', color: '#ffe082', bg: 'rgba(128, 96, 22, 0.82)' },
   crit_buff: { icon: '👁', label: 'Bạo', color: '#80ffbf', bg: 'rgba(20, 110, 74, 0.82)' },
   evasion_buff: { icon: '💨', label: 'Ảnh Bộ', color: '#38bdf8', bg: 'rgba(14, 92, 138, 0.84)' },
+  taunt: { icon: '🛡', label: 'Khiêu Khích', color: '#fbbf24', bg: 'rgba(146, 64, 14, 0.9)' },
+  def_buff: { icon: '🔰', label: '+Thủ', color: '#93c5fd', bg: 'rgba(30, 58, 138, 0.86)' },
 };
 
 function createAmbientParticles(count = 28) {
@@ -464,19 +466,6 @@ export class BattleRenderer {
       ctx.restore();
     };
 
-    if (state.companion) {
-      drawShadowEllipse(state.companion.x, state.companion.y + 4, 42, 13, 0.36);
-      this.drawGroundRing(
-        ctx,
-        state.companion.x,
-        state.companion.y + 4,
-        46,
-        state.companion.palette.primary,
-        time,
-        0.38
-      );
-    }
-
     if (state.player) {
       drawShadowEllipse(state.player.x, state.player.y + 4, 62, 18, 0.62);
       if (!state.player.isAttackingForeground) {
@@ -491,6 +480,13 @@ export class BattleRenderer {
           time,
           0.35
         );
+      }
+    }
+
+    if (Array.isArray(state.troops)) {
+      for (const troop of state.troops) {
+        if (!troop) continue;
+        drawShadowEllipse(troop.x, troop.y + 4, 48 * troop.scale, 14 * troop.scale, troop.isDefeated ? 0.2 : 0.35);
       }
     }
 
@@ -542,24 +538,9 @@ export class BattleRenderer {
     ctx.restore();
   }
 
-  // Layer 3: Wings & Rear Auras (skips foreground-dashing player/companion, drawn in Layer 4 instead)
+  // Layer 3: Wings & Rear Auras (companion halo is drawn on its own aerial layer inside drawEntities)
   drawWingsAndAuras(ctx, state, time) {
     const heroForeground = Boolean(state.player && state.player.isAttackingForeground);
-
-    if (state.companion && !heroForeground) {
-      const c = state.companion;
-      const bobY = Math.sin(time * ((Math.PI * 2) / 1.5) + (c.idlePhase || 0)) * 8;
-      const isFull = c.rage >= c.maxRage;
-      this.drawElementalHalo(
-        ctx,
-        c.x,
-        c.y - 108 * c.scale + bobY,
-        (isFull ? 58 : 48) * c.scale,
-        c.palette,
-        time,
-        isFull
-      );
-    }
 
     if (state.player && !heroForeground) {
       this.drawPlayerWings(ctx, state.player, state.wingsPlayer, time);
@@ -1252,16 +1233,20 @@ export class BattleRenderer {
     const list = [];
     if (state.companion) list.push(state.companion);
     if (state.player) list.push(state.player);
+    if (Array.isArray(state.troops)) {
+      for (const troop of state.troops) {
+        if (troop) list.push(troop);
+      }
+    }
     if (Array.isArray(state.enemies)) {
       for (const enemy of state.enemies) {
         if (enemy.hp > 0 || enemy.isDying) list.push(enemy);
       }
     }
 
-    const heroForeground = Boolean(state.player && state.player.isAttackingForeground);
     const zRank = (e) => {
       if (e.isAttackingForeground) return 2;
-      if (e.isCompanion && heroForeground) return 1.5;
+      if (e.isCompanion) return 1.2;
       return 0;
     };
     list.sort((a, b) => zRank(a) - zRank(b) || a.y - b.y);
@@ -1286,7 +1271,7 @@ export class BattleRenderer {
       if (entity.kind === 'player' && entity.isAttackingForeground) {
         this.drawPlayerEquipmentAura(ctx, entity, time);
         this.drawPlayerWings(ctx, entity, state.wingsPlayer, time);
-      } else if (entity.isCompanion && heroForeground) {
+      } else if (entity.isCompanion) {
         const bobY = Math.sin(time * ((Math.PI * 2) / 1.5) + (entity.idlePhase || 0)) * 8;
         const isFull = entity.rage >= entity.maxRage;
         this.drawElementalHalo(
@@ -1304,7 +1289,7 @@ export class BattleRenderer {
       if (entity.kind === 'player' && entity.hp > 0) {
         this.drawPlayerEquipmentParticles(ctx, entity, time);
       }
-      if (entity.hp > 0 || entity.isCompanion) {
+      if (entity.hp > 0 || entity.isCompanion || entity.isTroop) {
         overheadQueue.push({ entity, coords });
       }
     }
@@ -1333,7 +1318,7 @@ export class BattleRenderer {
           font,
         });
       } else if (entity.isCompanion) {
-        const labelY = Math.max(152, Math.round(coords.y - 196 * entity.scale));
+        const labelY = Math.max(130, Math.round(coords.y - 216 * entity.scale));
         this.drawCompactLabel(
           ctx,
           entity.name,
@@ -1347,6 +1332,14 @@ export class BattleRenderer {
         if (hasShield) {
           this.drawPlayerShieldAura(ctx, coords.x, coords.y - 118 * entity.scale, 92 * entity.scale, time);
         }
+      } else if (entity.isTroop) {
+        if (!entity.isDefeated && Array.isArray(entity.statuses)) {
+          const hasShield = entity.statuses.some((s) => s.type === 'shield' && s.duration > 0) || (entity.shieldHp || 0) > 0;
+          if (hasShield) {
+            this.drawPlayerShieldAura(ctx, coords.x, coords.y - 98 * entity.scale, 84 * entity.scale, time);
+          }
+        }
+        this.drawTroopUnderfootBar(ctx, entity, Math.round(coords.x), Math.round(coords.y + 8));
       }
     }
 
@@ -1438,6 +1431,12 @@ export class BattleRenderer {
       ctx.restore();
     }
 
+    const troopDefeated = Boolean(entity.isTroop && entity.isDefeated);
+    const drawFilter = troopDefeated
+      ? 'grayscale(0.75) brightness(0.65)'
+      : entity.activeSpriteFilter || null;
+    const drawAlpha = troopDefeated ? motion.alpha * 0.48 : motion.alpha;
+
     const drewSprite =
       entity.spritePlayer &&
       entity.spritePlayer.draw(ctx, drawX, drawY, {
@@ -1445,9 +1444,9 @@ export class BattleRenderer {
         scaleX: motion.scaleX,
         scaleY: motion.scaleY,
         flipX,
-        alpha: motion.alpha,
+        alpha: drawAlpha,
         rotation: motion.rotation,
-        filter: entity.activeSpriteFilter || null,
+        filter: drawFilter,
       });
 
     // Subtle additive rim pass on high-tier enhanced weapons (+11 ~ +15)
@@ -1479,6 +1478,8 @@ export class BattleRenderer {
 
       if (entity.isCompanion) {
         this.drawFallbackCompanion(ctx, entity.palette, time, entity.element);
+      } else if (entity.isTroop) {
+        this.drawFallbackTroop(ctx, entity);
       } else if (entity.kind === 'player') {
         this.drawFallbackHero(ctx, entity.archetype, entity.palette, entity.spritePlayer?.currentAnim, time);
       } else {
@@ -2027,7 +2028,7 @@ export class BattleRenderer {
     }
 
     if (isFull) {
-      this.drawCrispText(ctx, 'SẴN SÀNG [Q]', x, by + barH + 13, {
+      this.drawCrispText(ctx, 'SẴN SÀNG [Q]', x, y - 25, {
         font: `800 10.5px ${CANVAS_FONT}`,
         fillStyle: companion.palette.accent,
         strokeStyle: '#000000',
@@ -2418,6 +2419,109 @@ export class BattleRenderer {
       lineWidth: 2.2,
       textAlign: 'center',
     });
+    ctx.restore();
+  }
+
+  drawFallbackTroop(ctx, troop) {
+    const color = troop.palette?.primary || '#94a3b8';
+    const accent = troop.palette?.accent || '#f8fafc';
+    ctx.save();
+    ctx.fillStyle = color;
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.roundRect(-22, -98, 44, 68, 12);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.arc(0, -116, 16, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(-14, -30, 10, 26);
+    ctx.fillRect(4, -30, 10, 26);
+    ctx.restore();
+  }
+
+  drawTroopUnderfootBar(ctx, troop, x, topY) {
+    const barW = 86;
+    const barH = 8;
+    const bx = Math.round(x - barW / 2);
+    const by = Math.round(topY);
+    const maxHp = Math.max(1, troop.maxHp || 1);
+    const hpRatio = Math.max(0, Math.min(1, (troop.hp || 0) / maxHp));
+    const shieldRatio = Math.max(0, Math.min(1, (troop.shieldHp || 0) / maxHp));
+    const hasTaunt =
+      !troop.isDefeated &&
+      Array.isArray(troop.statuses) &&
+      troop.statuses.some((s) => s.type === 'taunt' && s.duration > 0);
+    const hasDefBuff =
+      !troop.isDefeated &&
+      Array.isArray(troop.statuses) &&
+      troop.statuses.some((s) => s.type === 'def_buff' && s.duration > 0);
+
+    ctx.save();
+    // HP Bar background
+    ctx.fillStyle = 'rgba(10, 8, 16, 0.88)';
+    ctx.strokeStyle = hasTaunt ? '#fbbf24' : troop.isDefeated ? '#64748b' : '#c9a24b';
+    ctx.lineWidth = hasTaunt ? 1.8 : 1.3;
+    ctx.beginPath();
+    ctx.roundRect(bx - 1, by - 1, barW + 2, barH + 2, 4);
+    ctx.fill();
+    ctx.stroke();
+
+    if (hpRatio > 0 && !troop.isDefeated) {
+      const hpGrad = ctx.createLinearGradient(bx, by, bx + barW, by);
+      hpGrad.addColorStop(0, '#16a34a');
+      hpGrad.addColorStop(1, '#4ade80');
+      ctx.fillStyle = hpGrad;
+      ctx.beginPath();
+      ctx.roundRect(bx, by, Math.max(3, Math.round(barW * hpRatio)), barH, 3);
+      ctx.fill();
+    }
+
+    if (shieldRatio > 0 && !troop.isDefeated) {
+      const shW = Math.min(barW, Math.max(4, Math.round(barW * shieldRatio)));
+      ctx.fillStyle = 'rgba(253, 224, 71, 0.88)';
+      ctx.beginPath();
+      ctx.roundRect(bx, by, shW, 3, 2);
+      ctx.fill();
+    }
+
+    // 2-pip skill cycle indicator to the left of the bar
+    const pipCycle = troop.skill?.cycleTurns || 2;
+    const pipReady = !troop.isDefeated && (troop.turnCounter || 0) % pipCycle === 1;
+    for (let i = 0; i < 2; i += 1) {
+      const px = bx - 8;
+      const py = by + 2 + i * 5;
+      ctx.fillStyle = pipReady && i === 0 ? '#fde047' : 'rgba(148, 163, 184, 0.42)';
+      ctx.beginPath();
+      ctx.arc(px, py, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Short name & level line right below HP bar
+    const label = troop.isDefeated
+      ? `${troop.shortName} (NGẤT)`
+      : `${troop.shortName} Lv.${troop.level}`;
+    this.drawCrispText(ctx, label, x, by + barH + 11, {
+      font: `700 10.5px ${CANVAS_FONT}`,
+      fillStyle: troop.isDefeated ? '#fca5a5' : troop.palette?.accent || '#f8fafc',
+      strokeStyle: '#000000',
+      lineWidth: 2.1,
+    });
+
+    // Active status micro-chip under label
+    if (hasTaunt || hasDefBuff) {
+      const chipText = hasTaunt ? '🛡 Khiêu Khích' : '🔰 +10% Thủ';
+      const chipColor = hasTaunt ? '#fbbf24' : '#93c5fd';
+      this.drawCrispText(ctx, chipText, x, by + barH + 23, {
+        font: `700 9.5px ${CANVAS_FONT}`,
+        fillStyle: chipColor,
+        strokeStyle: '#000000',
+        lineWidth: 2,
+      });
+    }
     ctx.restore();
   }
 

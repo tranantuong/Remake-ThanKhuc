@@ -8,19 +8,23 @@ export const STAGE_CONFIG = {
 
 export const BATTLE_FORMATION = {
   player: {
-    x: 355,
-    y: 530,
+    x: 486,
+    y: 526,
     scale: 1.0,
     facing: 'right',
   },
   companion: {
-    x: 243,
-    y: 512,
-    scale: 0.88,
+    x: 424,
+    y: 372,
+    scale: 0.76,
     facing: 'right',
-    followOffsetX: -112,
-    followOffsetY: -18,
+    followOffsetX: -62,
+    followOffsetY: -154,
   },
+  troops: [
+    { slot: 0, label: 'Hàng Sau Trên', x: 320, y: 472, scale: 0.96, facing: 'right' },
+    { slot: 1, label: 'Hàng Sau Dưới', x: 178, y: 532, scale: 0.98, facing: 'right' },
+  ],
   enemies: [
     { x: 790, y: 530, scale: 0.96, facing: 'left' },
     { x: 965, y: 465, scale: 0.92, facing: 'left' },
