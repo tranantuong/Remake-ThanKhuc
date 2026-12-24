@@ -1,4 +1,6 @@
-import { ELEMENT_META } from '../data/companions.js';
+import { CLASS_LIST } from '../data/classes.js';
+import { COMPANION_LIST, ELEMENT_META } from '../data/companions.js';
+import { MAX_WEAPON_ENHANCE, getRarityByEnhance, getRarityById } from '../data/items.js';
 import {
   PROGRESSION_CONFIG,
   UPGRADE_CONFIG,
@@ -6,6 +8,13 @@ import {
   getExpToNextLevel,
   getUpgradeCost,
 } from '../data/progression.js';
+import { DEFAULT_WING_ID, WING_LIST, getWingById } from '../data/wings.js';
+import {
+  SPIRE_CONFIG,
+  generateSpireFloor,
+  getSpireDisplayFloorCount,
+  getSpireFloorRewards,
+} from '../data/spire.js';
 import { BATTLE_STATES } from '../engine/stateMachine.js';
 
 const STATE_LABELS = {
@@ -23,10 +32,12 @@ const STATE_LABELS = {
 const STATUS_ICONS = {
   shield: '🛡',
   burn: '🔥',
+  bleed: '🩸',
   poison: '☠',
   stun: '⚡',
   armor_break: '💔',
   crit_buff: '👁',
+  evasion_buff: '💨',
   freeze: '❄',
   superconduct: '⚡',
   mark_fire: '🔥',
@@ -113,6 +124,11 @@ export class BattleHud {
     const ragePct = Math.max(0, Math.min(100, (player.rage / player.maxRage) * 100));
     document.getElementById('hero-rage-fill').style.width = `${ragePct}%`;
     document.getElementById('hero-rage-text').textContent = `NỘ ${player.rage} / ${player.maxRage}`;
+
+    const statsEl = document.getElementById('hero-combat-stats');
+    if (statsEl) {
+      statsEl.textContent = `⚔ ${player.atk} • 🛡 ${player.def} • ✦ ${Math.round((player.critRate || 0) * 100)}%`;
+    }
 
     document.getElementById('rage-orb-liquid').style.height = `${ragePct}%`;
     document.getElementById('rage-orb-value').textContent = String(player.rage);
@@ -301,10 +317,13 @@ export class BattleHud {
   }
 
   updateAudioButton(muted) {
-    const el = document.getElementById('btn-toggle-audio');
-    if (el) {
-      el.textContent = muted ? '🔇' : '🔊';
-      el.title = muted ? 'Bật âm thanh' : 'Tắt âm thanh';
+    const ids = ['btn-toggle-audio', 'btn-city-audio'];
+    for (const id of ids) {
+      const el = document.getElementById(id);
+      if (el) {
+        el.textContent = muted ? '🔇' : '🔊';
+        el.title = muted ? 'Bật âm thanh' : 'Tắt âm thanh';
+      }
     }
   }
 
@@ -342,9 +361,14 @@ export class BattleHud {
   }
 
   isAnyModalOpen() {
-    return [this.resultModalEl, this.stageMapModalEl, this.upgradeModalEl, this.resetModalEl].some(
-      (el) => el && !el.classList.contains('hidden')
-    );
+    const cityModalEl = document.getElementById('city-building-modal');
+    return [
+      this.resultModalEl,
+      this.stageMapModalEl,
+      this.upgradeModalEl,
+      this.resetModalEl,
+      cityModalEl,
+    ].some((el) => el && !el.classList.contains('hidden'));
   }
 
   showResultModal({
@@ -354,8 +378,10 @@ export class BattleHud {
     progress,
     rewardReport,
     hasNextStage,
+    isSpire = false,
     onRetry,
     onNextStage,
+    onReturnCity,
     onOpenUpgrade,
     onOpenStageMap,
     onChangeClass,
@@ -365,9 +391,11 @@ export class BattleHud {
 
     const titleEl = document.getElementById('result-title');
     titleEl.textContent = isVictory
-      ? stage.isBossStage
-        ? 'HẠ GỤC MA VƯƠNG!'
-        : 'CHIẾN THẮNG!'
+      ? isSpire
+        ? `VƯỢT TẦNG ${stage.floorNumber || stage.number}!`
+        : stage.isBossStage
+          ? 'HẠ GỤC MA VƯƠNG!'
+          : 'CHIẾN THẮNG!'
       : 'THẤT BẠI';
     titleEl.className = `result-title ${isVictory ? 'victory' : 'defeat'}`;
 
@@ -399,7 +427,11 @@ export class BattleHud {
           : Math.max(0, Math.min(100, (progress.exp / needed) * 100));
 
       if (summaryEl) {
-        summaryEl.textContent = `Nhận thưởng: +${rewardReport.goldGained} Vàng • +${rewardReport.expGained} EXP (Hiện có: ${progress.gold} Vàng)`;
+        if (isSpire) {
+          summaryEl.textContent = `Nhận thưởng: +${rewardReport.goldGained} Vàng • +${rewardReport.soulGained} Chiến Hồn • +${rewardReport.expGained} EXP (🎁 ${rewardReport.chestName}: +${rewardReport.chestGold}V, +${rewardReport.chestSoul} Hồn)`;
+        } else {
+          summaryEl.textContent = `Nhận thưởng: +${rewardReport.goldGained} Vàng • +${rewardReport.expGained} EXP (Hiện có: ${progress.gold} Vàng)`;
+        }
       }
       if (expLabelEl) expLabelEl.textContent = `Lv.${progress.level}`;
       if (expFillEl) expFillEl.style.width = `${expPct}%`;
@@ -419,7 +451,15 @@ export class BattleHud {
       }
 
       if (unlockEl) {
-        if (rewardReport.newlyUnlockedStageNumber) {
+        if (isSpire) {
+          if (rewardReport.isNewRecord) {
+            unlockEl.textContent = `🏆 KỶ LỤC MỚI: Tầng ${rewardReport.newMaxFloor}! Đã mở khóa Tầng ${rewardReport.newMaxFloor + 1}!`;
+            unlockEl.classList.remove('hidden');
+          } else {
+            unlockEl.textContent = `🗼 Đã vượt lại Tầng ${rewardReport.floorNumber} (Kỷ lục cao nhất: Tầng ${rewardReport.newMaxFloor})`;
+            unlockEl.classList.remove('hidden');
+          }
+        } else if (rewardReport.newlyUnlockedStageNumber) {
           unlockEl.textContent = `🔓 Đã mở khóa Ải ${rewardReport.newlyUnlockedStageNumber}!`;
           unlockEl.classList.remove('hidden');
         } else if (stage.isBossStage) {
@@ -436,16 +476,29 @@ export class BattleHud {
     }
 
     const nextBtn = document.getElementById('btn-result-next');
+    const cityBtn = document.getElementById('btn-result-city');
     const upgradeBtn = document.getElementById('btn-result-upgrade');
     const mapBtn = document.getElementById('btn-result-stage-map');
     const retryBtn = document.getElementById('btn-result-retry');
     const changeBtn = document.getElementById('btn-result-change-class');
 
+    nextBtn.textContent = isSpire
+      ? `🗼 Tầng tiếp theo (Tầng ${(stage.floorNumber || stage.number) + 1})`
+      : 'Ải tiếp theo';
+    if (mapBtn) {
+      mapBtn.textContent = isSpire ? '🗼 Về Tháp Thí Luyện' : '🗺 Về chọn ải';
+    }
     nextBtn.classList.toggle('hidden', !(isVictory && hasNextStage));
     nextBtn.onclick = () => {
       this.hideResultModal();
       onNextStage();
     };
+    if (cityBtn) {
+      cityBtn.onclick = () => {
+        this.hideResultModal();
+        if (onReturnCity) onReturnCity();
+      };
+    }
     if (upgradeBtn) {
       upgradeBtn.onclick = () => {
         if (onOpenUpgrade) onOpenUpgrade();
@@ -479,7 +532,17 @@ export class BattleHud {
     stages,
     progress,
     currentStageNumber,
+    activeTab = 'story',
+    selectedSpireFloor = 1,
+    spireSweepStatus = null,
+    spireFeedback = '',
+    spireFeedbackIsError = false,
+    onTabChange,
     onSelectStage,
+    onSelectSpireFloor,
+    onChallengeSpireFloor,
+    onSweepSpire,
+    onReturnCity,
     onOpenUpgrade,
     onChangeClass,
     onRequestReset,
@@ -487,11 +550,35 @@ export class BattleHud {
   }) {
     if (!this.stageMapModalEl) return;
     const grid = document.getElementById('stage-map-grid');
+    const spirePanel = document.getElementById('spire-panel');
     const heroPill = document.getElementById('stage-map-hero-pill');
     const goldPill = document.getElementById('stage-map-gold-pill');
+    const soulPill = document.getElementById('stage-map-soul-pill');
+    const storyTabBtn = document.getElementById('btn-campaign-tab-story');
+    const spireTabBtn = document.getElementById('btn-campaign-tab-spire');
 
     if (heroPill) heroPill.textContent = `Lv.${progress.level}`;
-    if (goldPill) goldPill.textContent = `💰 ${progress.gold} Vàng`;
+    if (goldPill) goldPill.textContent = `💰 ${Math.floor(progress.gold || 0).toLocaleString('vi-VN')} Vàng`;
+    if (soulPill) soulPill.textContent = `💠 ${Math.floor(progress.soulPoints || 0).toLocaleString('vi-VN')} Hồn`;
+
+    const isSpireTab = activeTab === 'spire';
+    if (storyTabBtn) {
+      storyTabBtn.classList.toggle('active', !isSpireTab);
+      storyTabBtn.setAttribute('aria-selected', String(!isSpireTab));
+      storyTabBtn.onclick = () => {
+        if (onTabChange) onTabChange('story');
+      };
+    }
+    if (spireTabBtn) {
+      spireTabBtn.classList.toggle('active', isSpireTab);
+      spireTabBtn.setAttribute('aria-selected', String(isSpireTab));
+      spireTabBtn.onclick = () => {
+        if (onTabChange) onTabChange('spire');
+      };
+    }
+
+    if (grid) grid.classList.toggle('hidden', isSpireTab);
+    if (spirePanel) spirePanel.classList.toggle('hidden', !isSpireTab);
 
     if (grid) {
       grid.innerHTML = '';
@@ -551,10 +638,30 @@ export class BattleHud {
       }
     }
 
+    if (spirePanel && isSpireTab) {
+      this.renderSpirePanel(spirePanel, {
+        progress,
+        selectedSpireFloor,
+        spireSweepStatus,
+        spireFeedback,
+        spireFeedbackIsError,
+        onSelectSpireFloor,
+        onChallengeSpireFloor,
+        onSweepSpire,
+      });
+    }
+
     document.getElementById('btn-stage-map-close').onclick = () => {
       this.hideStageMapModal();
       if (onClose) onClose();
     };
+    const stageMapCityBtn = document.getElementById('btn-stage-map-city');
+    if (stageMapCityBtn) {
+      stageMapCityBtn.onclick = () => {
+        this.hideStageMapModal();
+        if (onReturnCity) onReturnCity();
+      };
+    }
     document.getElementById('btn-stage-map-upgrade').onclick = () => {
       if (onOpenUpgrade) onOpenUpgrade();
     };
@@ -569,10 +676,269 @@ export class BattleHud {
     this.stageMapModalEl.classList.remove('hidden');
   }
 
+  renderSpirePanel(
+    container,
+    {
+      progress,
+      selectedSpireFloor,
+      spireSweepStatus,
+      spireFeedback,
+      spireFeedbackIsError,
+      onSelectSpireFloor,
+      onChallengeSpireFloor,
+      onSweepSpire,
+    }
+  ) {
+    const maxSpireFloor = Math.max(0, Math.floor(Number(progress?.maxSpireFloor) || 0));
+    const highestUnlocked = maxSpireFloor + 1;
+    const totalDisplayFloors = getSpireDisplayFloorCount(maxSpireFloor);
+    const activeFloor = Math.max(1, Math.min(totalDisplayFloors, Math.floor(Number(selectedSpireFloor) || highestUnlocked)));
+    const floorData = generateSpireFloor(activeFloor);
+    const isFloorUnlocked = activeFloor <= highestUnlocked;
+    const isFloorCleared = activeFloor <= maxSpireFloor;
+    const sweep = spireSweepStatus || {
+      available: false,
+      canSweep: false,
+      isFree: true,
+      costGold: 0,
+      paidRemaining: 0,
+      targetFloor: 0,
+      rewards: { gold: 0, soul: 0, exp: 0, chestCount: 0 },
+      reason: 'Hãy vượt Tầng 1 để mở khóa Càn Quét!',
+    };
+
+    const floorRowsHtml = [];
+    for (let f = 1; f <= totalDisplayFloors; f += 1) {
+      const isBoss = f % SPIRE_CONFIG.bossInterval === 0;
+      const cleared = f <= maxSpireFloor;
+      const unlocked = f <= highestUnlocked;
+      const selected = f === activeFloor;
+      const rw = getSpireFloorRewards(f);
+      const badgeCls = cleared ? 'cleared' : unlocked ? 'current' : 'locked';
+      const badgeText = cleared ? '✓ ĐÃ QUA' : unlocked ? '⚔ MỞ' : '🔒 KHÓA';
+      floorRowsHtml.push(`
+        <button type="button" class="spire-floor-row${selected ? ' selected' : ''}${isBoss ? ' boss' : ''}${unlocked ? '' : ' locked'}" data-spire-floor="${f}">
+          <span class="spire-floor-row-left">
+            <span>${isBoss ? '👑' : '🗼'}</span>
+            <span>Tầng ${f}</span>
+            <small style="color:#a9e7ff;font-weight:600;">+${rw.totalSoul}💠</small>
+          </span>
+          <span class="spire-floor-badge ${badgeCls}">${badgeText}</span>
+        </button>
+      `);
+    }
+
+    const enemiesHtml = floorData.enemies
+      .map(
+        (enemy) => `
+          <div class="spire-enemy-card${enemy.isBoss ? ' boss' : ''}">
+            <div class="spire-enemy-name">${enemy.isBoss ? '👑 ' : ''}${enemy.name.replace(/\s*\(T\.\d+\)$/, '')}</div>
+            <div class="spire-enemy-lv">${enemy.isBoss ? `BOSS Lv.${enemy.level}` : `Quái Lv.${enemy.level}`}</div>
+            <div class="spire-enemy-stats">
+              <span>❤ ${enemy.maxHp.toLocaleString('vi-VN')}</span>
+              <span>⚔ ${enemy.atk.toLocaleString('vi-VN')}</span>
+              <span>🛡 ${enemy.def.toLocaleString('vi-VN')}</span>
+              <span>✦ ${Math.round(enemy.critRate * 100)}%</span>
+            </div>
+          </div>
+        `
+      )
+      .join('');
+
+    const sweepBtnLabel = !sweep.available
+      ? '⚡ Càn Quét (Mở sau Tầng 1)'
+      : sweep.isFree
+        ? `⚡ Càn Quét Miễn Phí (T.1→${sweep.targetFloor})`
+        : `⚡ Càn Quét (💰 ${sweep.costGold}V • Còn ${sweep.paidRemaining} lần)`;
+
+    container.innerHTML = `
+      <div class="spire-sweep-bar">
+        <div class="spire-summary-pills">
+          <span class="prog-pill level">🏆 Kỷ lục: Tầng ${maxSpireFloor}</span>
+          <span class="prog-pill stage">Đang mở: Tầng ${highestUnlocked}</span>
+          <span class="spire-sweep-info">
+            ${
+              sweep.available
+                ? `Thưởng Càn Quét: +${sweep.rewards.gold}V • +${sweep.rewards.soul} Hồn • +${sweep.rewards.exp} EXP`
+                : sweep.reason
+            }
+          </span>
+        </div>
+        <div class="spire-sweep-actions">
+          <button id="btn-spire-sweep" type="button" class="btn-spire-sweep${sweep.isFree && sweep.available ? ' free' : ''}" ${sweep.canSweep ? '' : 'disabled'}>
+            ${sweepBtnLabel}
+          </button>
+        </div>
+      </div>
+      ${
+        spireFeedback
+          ? `<div class="spire-feedback-banner${spireFeedbackIsError ? ' error' : ''}">${spireFeedback}</div>`
+          : ''
+      }
+      <div class="spire-layout">
+        <div id="spire-floor-list" class="spire-floor-list">
+          ${floorRowsHtml.join('')}
+        </div>
+        <div class="spire-detail-pane">
+          <div class="spire-detail-header">
+            <div>
+              <div class="spire-detail-title">${floorData.isBossStage ? '👑 ' : '🗼 '}${floorData.name}</div>
+              <div class="spire-detail-sub">${floorData.subtitle} • Khuyến nghị Lv.${floorData.recommendedLevel}</div>
+            </div>
+            <span class="spire-diff-pill">Độ khó x${floorData.difficultyIndex.toFixed(2)}</span>
+          </div>
+
+          <div class="spire-section-label">Quái vật &amp; Chỉ số tầng ${activeFloor}</div>
+          <div class="spire-enemy-grid">${enemiesHtml}</div>
+
+          <div class="spire-section-label">Phần thưởng vượt tầng</div>
+          <div class="spire-reward-strip">
+            <span class="spire-reward-pill">💰 +${floorData.rewards.gold} Vàng</span>
+            <span class="spire-reward-pill soul">💠 +${floorData.rewards.soul} Chiến Hồn</span>
+            <span class="spire-reward-pill">✨ +${floorData.rewards.exp} EXP</span>
+            <span class="spire-reward-pill chest">🎁 ${floorData.rewards.chestName}: +${floorData.rewards.chestGold}V, +${floorData.rewards.chestSoul} Hồn</span>
+          </div>
+
+          <div class="spire-detail-footer">
+            <span class="upgrade-feedback">
+              ${
+                !isFloorUnlocked
+                  ? `🔒 Hãy vượt Tầng ${activeFloor - 1} để mở khóa tầng này.`
+                  : isFloorCleared
+                    ? `✓ Đã chinh phục — có thể đánh lại để cày Chiến Hồn & Vàng.`
+                    : `⚔ Vượt tầng sẽ tự động mở khóa Tầng ${activeFloor + 1} và lưu kỷ lục.`
+              }
+            </span>
+            <button id="btn-spire-challenge" type="button" class="btn-primary-gold spire-challenge-btn" ${isFloorUnlocked ? '' : 'disabled'}>
+              ${
+                !isFloorUnlocked
+                  ? `🔒 Khóa (Cần T.${activeFloor - 1})`
+                  : isFloorCleared
+                    ? `⚔ Đánh lại Tầng ${activeFloor}`
+                    : `⚔ Khiêu Chiến Tầng ${activeFloor}`
+              }
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const listEl = container.querySelector('#spire-floor-list');
+    const selectedEl = listEl?.querySelector('.spire-floor-row.selected');
+    if (selectedEl && typeof selectedEl.scrollIntoView === 'function') {
+      selectedEl.scrollIntoView({ block: 'nearest' });
+    }
+
+    const rows = container.querySelectorAll('[data-spire-floor]');
+    for (const row of rows) {
+      row.addEventListener('click', () => {
+        const floor = Number(row.dataset.spireFloor);
+        if (onSelectSpireFloor) onSelectSpireFloor(floor);
+      });
+    }
+
+    const sweepBtn = container.querySelector('#btn-spire-sweep');
+    if (sweepBtn) {
+      sweepBtn.addEventListener('click', () => {
+        if (onSweepSpire) onSweepSpire();
+      });
+    }
+
+    const challengeBtn = container.querySelector('#btn-spire-challenge');
+    if (challengeBtn && isFloorUnlocked) {
+      challengeBtn.addEventListener('click', () => {
+        this.hideStageMapModal();
+        if (onChallengeSpireFloor) onChallengeSpireFloor(activeFloor);
+      });
+    }
+  }
+
   hideStageMapModal() {
     if (this.stageMapModalEl) {
       this.stageMapModalEl.classList.add('hidden');
     }
+  }
+
+  populateQuickEquipmentSelects(progress, callbacks = {}) {
+    const { onChangeClass, onChangeCompanion, onChangeWing, onChangeWeaponEnhance } = callbacks;
+    const fillWing = (el) => {
+      if (!el) return;
+      el.innerHTML = WING_LIST.map(
+        (w) => `<option value="${w.id}">Bậc ${w.tier}: ${w.name}</option>`
+      ).join('');
+      el.value = progress.equippedWingId || DEFAULT_WING_ID;
+      el.onchange = () => {
+        if (onChangeWing) onChangeWing(el.value);
+      };
+    };
+    const fillEnhance = (el) => {
+      if (!el) return;
+      const opts = [];
+      for (let i = 0; i <= MAX_WEAPON_ENHANCE; i += 1) {
+        const r = getRarityByEnhance(i);
+        opts.push(`<option value="${i}">+${i} (${r.name})</option>`);
+      }
+      el.innerHTML = opts.join('');
+      el.value = String((progress.upgrades && progress.upgrades.weapon) || 0);
+      el.onchange = () => {
+        if (onChangeWeaponEnhance) onChangeWeaponEnhance(Number(el.value));
+      };
+    };
+    const fillClass = (el) => {
+      if (!el) return;
+      el.innerHTML = CLASS_LIST.map((c) => `<option value="${c.id}">${c.name}</option>`).join('');
+      el.value = progress.selectedClassId;
+      el.onchange = () => {
+        if (onChangeClass) onChangeClass(el.value);
+      };
+    };
+    const fillComp = (el) => {
+      if (!el) return;
+      el.innerHTML = COMPANION_LIST.map(
+        (c) => `<option value="${c.id}">${c.icon} ${c.name}</option>`
+      ).join('');
+      el.value = progress.selectedCompanionId;
+      el.onchange = () => {
+        if (onChangeCompanion) onChangeCompanion(el.value);
+      };
+    };
+
+    fillWing(document.getElementById('select-wing-tier'));
+    fillEnhance(document.getElementById('select-weapon-enhance'));
+    fillClass(document.getElementById('forge-select-class'));
+    fillComp(document.getElementById('forge-select-companion'));
+    fillWing(document.getElementById('forge-select-wing'));
+    fillEnhance(document.getElementById('forge-select-weapon-enhance'));
+
+    this.syncQuickEquipmentBadges(progress);
+  }
+
+  syncQuickEquipmentBadges(progress) {
+    const wing = getWingById(progress.equippedWingId || DEFAULT_WING_ID);
+    const wingRarity = getRarityById(wing.rarity);
+    const weaponLv = (progress.upgrades && progress.upgrades.weapon) || 0;
+    const weaponRarity = getRarityByEnhance(weaponLv);
+
+    const setSelectVal = (id, val) => {
+      const el = document.getElementById(id);
+      if (el && el.value !== String(val)) el.value = String(val);
+    };
+    setSelectVal('select-wing-tier', wing.id);
+    setSelectVal('forge-select-wing', wing.id);
+    setSelectVal('select-weapon-enhance', weaponLv);
+    setSelectVal('forge-select-weapon-enhance', weaponLv);
+    setSelectVal('forge-select-class', progress.selectedClassId);
+    setSelectVal('forge-select-companion', progress.selectedCompanionId);
+
+    const setPill = (id, rarity, label) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.textContent = label || rarity.name;
+      el.className = `rarity-pill rarity-${rarity.id}`;
+    };
+    setPill('select-wing-rarity', wingRarity, `${wingRarity.name} (B${wing.tier})`);
+    setPill('select-weapon-rarity', weaponRarity, `${weaponRarity.name} +${weaponLv}`);
+    setPill('forge-weapon-rarity', weaponRarity, weaponRarity.name);
   }
 
   showUpgradeModal({
@@ -583,9 +949,20 @@ export class BattleHud {
     feedbackIsError = false,
     flashedId = null,
     onBuyUpgrade,
+    onQuickChangeClass,
+    onQuickChangeCompanion,
+    onQuickChangeWing,
+    onQuickChangeWeaponEnhance,
     onClose,
   }) {
     if (!this.upgradeModalEl) return;
+
+    this.populateQuickEquipmentSelects(progress, {
+      onChangeClass: onQuickChangeClass,
+      onChangeCompanion: onQuickChangeCompanion,
+      onChangeWing: onQuickChangeWing,
+      onChangeWeaponEnhance: onQuickChangeWeaponEnhance,
+    });
 
     const heroBadge = document.getElementById('upgrade-hero-badge');
     const goldVal = document.getElementById('upgrade-gold-value');
@@ -593,7 +970,11 @@ export class BattleHud {
     const grid = document.getElementById('upgrade-cards-grid');
     const feedbackEl = document.getElementById('upgrade-feedback');
 
-    if (heroBadge) heroBadge.textContent = `${classData.name} Lv.${effectiveStats.level}`;
+    if (heroBadge) {
+      const wLv = (progress.upgrades && progress.upgrades.weapon) || 0;
+      const wing = getWingById(progress.equippedWingId || DEFAULT_WING_ID);
+      heroBadge.textContent = `${classData.name} Lv.${effectiveStats.level} • Cánh B${wing.tier} • +${wLv}`;
+    }
     if (goldVal) goldVal.textContent = `💰 ${progress.gold} Vàng`;
 
     if (statsStrip) {

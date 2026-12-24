@@ -43,6 +43,7 @@ export class AssetLoader {
     this.manifest = null;
     this.manifestLoaded = false;
     this.backgrounds = new Map();
+    this.buildings = new Map();
     this.characters = new Map();
     this.enemies = new Map();
     this.companions = new Map();
@@ -59,6 +60,7 @@ export class AssetLoader {
 
   async loadManifest(manifestUrl = './assets/manifest.json') {
     this.backgrounds.clear();
+    this.buildings.clear();
     this.characters.clear();
     this.enemies.clear();
     this.companions.clear();
@@ -111,6 +113,7 @@ export class AssetLoader {
     };
 
     queueFlatCategory(this.manifest.backgrounds, this.backgrounds);
+    queueFlatCategory(this.manifest.buildings, this.buildings);
     queueFlatCategory(this.manifest.wings, this.wings);
     queueFlatCategory(this.manifest.vfx, this.vfx);
     queueFlatCategory(this.manifest.ui, this.ui);
@@ -135,6 +138,10 @@ export class AssetLoader {
 
   getBackground(key) {
     return this.backgrounds.get(key) || EMPTY_ASSET_ENTRY;
+  }
+
+  getBuilding(key) {
+    return this.buildings.get(key) || EMPTY_ASSET_ENTRY;
   }
 
   getCharacterAnims(charId) {

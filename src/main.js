@@ -12,29 +12,37 @@ import {
 import {
   UPGRADE_CONFIG,
   applyBattleVictoryRewards,
+  applySpireVictoryRewards,
   clearSaveData,
+  computeCombatPower,
   computeHeroEffectiveStats,
   createDefaultSave,
+  executeSpireSweep,
   getUpgradeCost,
   loadSaveData,
   persistSaveData,
 } from './data/progression.js';
+import { DEFAULT_WING_ID, getWingById } from './data/wings.js';
 import { getClassSkills } from './data/skills.js';
+import { generateSpireFloor, getSpireSweepStatus } from './data/spire.js';
 import { STAGES, getStageByNumber } from './data/stages.js';
 import { BATTLE_STATES, MELEE_PHASES } from './engine/stateMachine.js';
 import { CombatEngine } from './engine/combat.js';
 import { QteController } from './engine/qte.js';
 import { SoundEngine } from './engine/audio.js';
+import { CityManager } from './engine/cityManager.js';
 import { AssetLoader } from './ui/assetLoader.js';
 import { SpritePlayer } from './ui/spritePlayer.js';
 import { BattleRenderer } from './ui/renderer.js';
 import { VfxSystem } from './ui/vfx.js';
 import { BattleHud } from './ui/hud.js';
+import { CityView } from './ui/cityView.js';
 
 export class GameApp {
   constructor() {
     this.canvas = document.getElementById('battle-canvas');
     this.stageEl = document.getElementById('game-stage');
+    this.cityScreenEl = document.getElementById('city-hub-screen');
     this.selectScreenEl = document.getElementById('class-select-screen');
     this.battleHudEl = document.getElementById('battle-hud');
     this.classCardsEl = document.getElementById('class-cards');
@@ -52,13 +60,35 @@ export class GameApp {
       COMPANION_LIST.map((c) => c.id),
       STAGES.length
     );
-    this.mode = 'select';
+    this.mode = 'city';
+    this.currentBattleMode = 'story';
+    this.currentSpireFloor = Math.max(1, (this.progress.maxSpireFloor || 0) + 1);
+    this.activeCampaignTab = 'story';
+    this.selectedSpireFloor = this.currentSpireFloor;
+    this.cityTickAcc = 0;
     this.selectedClassId = this.progress.selectedClassId;
     this.selectedCompanionId = this.progress.selectedCompanionId;
     this.currentStageNumber = Math.min(
       this.progress.highestUnlockedStage || 1,
       Math.max(1, this.progress.lastStageNumber || 1)
     );
+
+    this.cityManager = new CityManager(this.progress, {
+      onPersist: (nextProgress) => {
+        persistSaveData(nextProgress);
+      },
+      getClassData: () => CLASSES[this.selectedClassId] || CLASSES.knight,
+    });
+    this.cityView = new CityView({
+      cityManager: this.cityManager,
+      assetLoader: this.assetLoader,
+      audio: this.audio,
+      callbacks: {
+        getHeroContext: () => this.getCityHeroContext(),
+        onOpenCampaign: (tab) => this.openStageMap(tab || this.activeCampaignTab || 'story'),
+        onCityChanged: () => this.handleCityStateChanged(),
+      },
+    });
     this.rafId = null;
     this.lastFrameTime = 0;
     this.elapsedTime = 0;
@@ -130,6 +160,12 @@ export class GameApp {
 
     this.renderClassCards();
     this.renderCompanionCards();
+    this.hud.populateQuickEquipmentSelects(this.progress, {
+      onChangeClass: (classId) => this.applyQuickClassChange(classId),
+      onChangeCompanion: (compId) => this.applyQuickCompanionChange(compId),
+      onChangeWing: (wingId) => this.applyQuickWingChange(wingId),
+      onChangeWeaponEnhance: (lv) => this.applyQuickWeaponEnhanceChange(lv),
+    });
     this.refreshSelectProgress();
     this.hud.updateAudioButton(this.audio.isMuted());
     this.hud.updateHudGold(this.progress.gold);
@@ -144,9 +180,34 @@ export class GameApp {
 
     const summary = await this.assetLoader.loadManifest('./assets/manifest.json');
     this.hud.updateManifestStatus(summary);
+    this.cityView.applyLoadedAssets();
 
     this.setupBattleEntities(this.selectedClassId, this.currentStageNumber);
+    this.showCityHub();
     this.startLoop();
+  }
+
+  getCityHeroContext() {
+    const cls = CLASSES[this.selectedClassId] || CLASSES.knight;
+    const companionData = getCompanionById(this.selectedCompanionId);
+    const effectiveStats = computeHeroEffectiveStats(cls, this.progress);
+    const combatPower = computeCombatPower(effectiveStats);
+    return {
+      progress: this.progress,
+      classData: cls,
+      companionData,
+      effectiveStats,
+      combatPower,
+      currentStageNumber: this.currentStageNumber,
+    };
+  }
+
+  handleCityStateChanged() {
+    this.refreshSelectProgress();
+    this.hud.updateHudGold(this.progress.gold);
+    this.cityView.updateTopBar();
+    this.cityView.updateMapBadges();
+    this.refreshHeroEquipmentInPlace();
   }
 
   updateStageScale() {
@@ -380,6 +441,52 @@ export class GameApp {
       });
     }
 
+    const backCitySelectBtn = document.getElementById('btn-back-to-city-select');
+    if (backCitySelectBtn) {
+      backCitySelectBtn.addEventListener('click', () => {
+        this.audio.unlock();
+        this.audio.playUiClick();
+        this.showCityHub();
+      });
+    }
+
+    const cityCharBtn = document.getElementById('btn-city-character');
+    if (cityCharBtn) {
+      cityCharBtn.addEventListener('click', () => {
+        this.audio.unlock();
+        this.audio.playUiClick();
+        this.showClassSelect();
+      });
+    }
+
+    const cityUpgradeBtn = document.getElementById('btn-city-upgrade');
+    if (cityUpgradeBtn) {
+      cityUpgradeBtn.addEventListener('click', () => {
+        this.audio.unlock();
+        this.audio.playUiClick();
+        this.openUpgradeShop();
+      });
+    }
+
+    const cityAudioBtn = document.getElementById('btn-city-audio');
+    if (cityAudioBtn) {
+      cityAudioBtn.addEventListener('click', () => {
+        this.audio.unlock();
+        const muted = this.audio.toggleMute();
+        this.hud.updateAudioButton(muted);
+        if (!muted) this.audio.playUiClick();
+      });
+    }
+
+    const returnCityHudBtn = document.getElementById('btn-return-city-hud');
+    if (returnCityHudBtn) {
+      returnCityHudBtn.addEventListener('click', () => {
+        this.audio.unlock();
+        this.audio.playUiClick();
+        this.showCityHub();
+      });
+    }
+
     const openUpgradeSelectBtn = document.getElementById('btn-open-upgrade-select');
     if (openUpgradeSelectBtn) {
       openUpgradeSelectBtn.addEventListener('click', () => {
@@ -404,6 +511,15 @@ export class GameApp {
         this.audio.unlock();
         this.audio.playUiClick();
         this.openStageMap();
+      });
+    }
+
+    const openUpgradeHudBtn = document.getElementById('btn-open-upgrade-hud');
+    if (openUpgradeHudBtn) {
+      openUpgradeHudBtn.addEventListener('click', () => {
+        this.audio.unlock();
+        this.audio.playUiClick();
+        this.openUpgradeShop();
       });
     }
 
@@ -487,6 +603,10 @@ export class GameApp {
     });
 
     window.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && this.cityView.isModalOpen()) {
+        this.cityView.closeBuildingModal();
+        return;
+      }
       if (this.mode !== 'battle') return;
       if (this.hud.isAnyModalOpen()) return;
       if (event.repeat) return;
@@ -529,6 +649,7 @@ export class GameApp {
     this.hud.hideResetConfirmModal();
 
     this.selectedClassId = classId;
+    this.currentBattleMode = 'story';
     this.currentStageNumber = safeStage;
     this.saveProgressPatch({
       selectedClassId: classId,
@@ -538,9 +659,11 @@ export class GameApp {
 
     const cls = CLASSES[classId];
     const stageData = getStageByNumber(safeStage);
-    this.setupBattleEntities(classId, safeStage);
+    this.setupBattleEntitiesForStage(classId, stageData);
 
     this.mode = 'battle';
+    if (this.cityScreenEl) this.cityScreenEl.classList.add('hidden');
+    this.cityView.closeBuildingModal();
     this.selectScreenEl.classList.add('hidden');
     this.battleHudEl.classList.remove('hidden');
 
@@ -560,6 +683,75 @@ export class GameApp {
     this.syncBattleHud();
   }
 
+  enterSpireBattle(classId, floorNumber = 1) {
+    if (!CLASSES[classId]) return;
+    const maxUnlockedFloor = Math.max(1, (this.progress.maxSpireFloor || 0) + 1);
+    const safeFloor = Math.max(1, Math.min(maxUnlockedFloor, Math.floor(Number(floorNumber) || 1)));
+
+    this.combat.abort();
+    this.qte.cancel();
+    this.vfx.clear();
+    this.hitstopTimer = 0;
+    this.hud.hideResultModal();
+    this.hud.hideStageMapModal();
+    this.hud.hideUpgradeModal();
+    this.hud.hideResetConfirmModal();
+
+    this.selectedClassId = classId;
+    this.currentBattleMode = 'spire';
+    this.currentSpireFloor = safeFloor;
+    this.selectedSpireFloor = safeFloor;
+    this.activeCampaignTab = 'spire';
+    this.saveProgressPatch({
+      selectedClassId: classId,
+      selectedCompanionId: this.selectedCompanionId,
+    });
+
+    const cls = CLASSES[classId];
+    const stageData = generateSpireFloor(safeFloor);
+    this.setupBattleEntitiesForStage(classId, stageData);
+
+    this.mode = 'battle';
+    if (this.cityScreenEl) this.cityScreenEl.classList.add('hidden');
+    this.cityView.closeBuildingModal();
+    this.selectScreenEl.classList.add('hidden');
+    this.battleHudEl.classList.remove('hidden');
+
+    const skills = getClassSkills(classId);
+    this.hud.renderSkillBar(skills, (slotIndex) => {
+      this.audio.unlock();
+      this.combat.useSkill(slotIndex);
+    });
+
+    this.combat.startBattle({
+      classData: cls,
+      stageData,
+      player: this.state.player,
+      companion: this.state.companion,
+      enemies: this.state.enemies,
+    });
+    this.syncBattleHud();
+  }
+
+  showCityHub() {
+    this.combat.abort();
+    this.qte.cancel();
+    this.vfx.clear();
+    this.hitstopTimer = 0;
+    this.hud.hideResultModal();
+    this.hud.hideStageMapModal();
+    this.hud.hideUpgradeModal();
+    this.hud.hideResetConfirmModal();
+    this.cityView.closeBuildingModal();
+    this.mode = 'city';
+    this.battleHudEl.classList.add('hidden');
+    this.selectScreenEl.classList.add('hidden');
+    if (this.cityScreenEl) this.cityScreenEl.classList.remove('hidden');
+    this.refreshSelectProgress();
+    this.hud.updateHudGold(this.progress.gold);
+    this.cityView.syncAll();
+  }
+
   showClassSelect() {
     this.combat.abort();
     this.qte.cancel();
@@ -569,7 +761,9 @@ export class GameApp {
     this.hud.hideStageMapModal();
     this.hud.hideUpgradeModal();
     this.hud.hideResetConfirmModal();
+    this.cityView.closeBuildingModal();
     this.mode = 'select';
+    if (this.cityScreenEl) this.cityScreenEl.classList.add('hidden');
     this.battleHudEl.classList.add('hidden');
     this.selectScreenEl.classList.remove('hidden');
     this.highlightSelectedCard();
@@ -580,9 +774,108 @@ export class GameApp {
 
   saveProgressPatch(patch = {}) {
     this.progress = { ...this.progress, ...patch };
+    this.cityManager.setProgress(this.progress);
     persistSaveData(this.progress);
     this.refreshSelectProgress();
+    this.hud.syncQuickEquipmentBadges(this.progress);
     this.hud.updateHudGold(this.progress.gold);
+    this.cityView.updateTopBar();
+    this.cityView.updateMapBadges();
+  }
+
+  refreshHeroEquipmentInPlace() {
+    if (!this.state.player) return;
+    const cls = CLASSES[this.selectedClassId] || CLASSES.knight;
+    const effectiveStats = computeHeroEffectiveStats(cls, this.progress);
+    const hpRatio = this.state.player.maxHp > 0 ? this.state.player.hp / this.state.player.maxHp : 1;
+    this.state.player.level = effectiveStats.level;
+    this.state.player.maxHp = effectiveStats.maxHp;
+    this.state.player.hp = Math.max(1, Math.min(effectiveStats.maxHp, Math.round(effectiveStats.maxHp * hpRatio)));
+    this.state.player.atk = effectiveStats.atk;
+    this.state.player.def = effectiveStats.def;
+    this.state.player.speed = effectiveStats.speed;
+    this.state.player.evasion = effectiveStats.evasion;
+    this.state.player.critRate = effectiveStats.critRate;
+    this.state.player.skillDamageMultiplier = effectiveStats.skillDamageMultiplier;
+    this.state.player.wing = effectiveStats.wing;
+    this.state.player.weaponEnhance = effectiveStats.weaponEnhance;
+    this.state.player.weaponVisual = effectiveStats.weaponVisual;
+    const wingKey = effectiveStats.wing?.visual?.spriteKey || cls.wingsKey;
+    const wingEntry = this.assetLoader.getWing(wingKey);
+    this.state.wingsPlayer = new SpritePlayer({ idle: wingEntry }, 'idle');
+    if (this.mode === 'battle') {
+      this.syncBattleHud();
+    }
+  }
+
+  applyQuickClassChange(classId) {
+    if (!CLASSES[classId]) return;
+    this.audio.unlock();
+    this.audio.playUiClick();
+    this.selectedClassId = classId;
+    this.saveProgressPatch({ selectedClassId: classId });
+    this.highlightSelectedCard();
+    if (this.mode === 'battle') {
+      if (this.currentBattleMode === 'spire') {
+        this.enterSpireBattle(classId, this.currentSpireFloor);
+      } else {
+        this.enterBattle(classId, this.currentStageNumber);
+      }
+      this.openUpgradeShop(`Đã chuyển sang Class ${CLASSES[classId].name}!`);
+    } else {
+      this.setupBattleEntities(classId, this.currentStageNumber);
+      if (!this.hud.upgradeModalEl.classList.contains('hidden')) {
+        this.openUpgradeShop(`Đã chuyển sang Class ${CLASSES[classId].name}!`);
+      }
+    }
+  }
+
+  applyQuickCompanionChange(companionId) {
+    const compData = getCompanionById(companionId);
+    if (!compData) return;
+    this.audio.unlock();
+    this.audio.playUiClick();
+    this.selectedCompanionId = compData.id;
+    this.saveProgressPatch({ selectedCompanionId: compData.id });
+    this.highlightSelectedCompanionCard();
+    if (this.mode === 'battle') {
+      const prevRage = this.state.companion ? this.state.companion.rage : compData.startRage;
+      const nextEntity = this.createCompanionEntity(compData, prevRage);
+      this.state.companion = nextEntity;
+      this.combat.setCompanion(nextEntity);
+      this.syncBattleHud();
+    } else {
+      this.setupBattleEntities(this.selectedClassId, this.currentStageNumber);
+    }
+    if (!this.hud.upgradeModalEl.classList.contains('hidden')) {
+      this.openUpgradeShop(`Đã đổi Anh Linh sang ${compData.name}!`);
+    }
+  }
+
+  applyQuickWingChange(wingId) {
+    const wing = getWingById(wingId || DEFAULT_WING_ID);
+    this.audio.unlock();
+    this.audio.playUiClick();
+    this.saveProgressPatch({ equippedWingId: wing.id });
+    this.refreshHeroEquipmentInPlace();
+    if (!this.hud.upgradeModalEl.classList.contains('hidden')) {
+      this.openUpgradeShop(`Đã trang bị ${wing.name} (Bậc ${wing.tier})!`);
+    }
+  }
+
+  applyQuickWeaponEnhanceChange(enhanceLevel) {
+    const lv = Math.max(0, Math.min(UPGRADE_CONFIG.weapon.maxLevel, Math.floor(Number(enhanceLevel) || 0)));
+    this.audio.unlock();
+    this.audio.playUiClick();
+    this.progress.upgrades = {
+      ...this.progress.upgrades,
+      weapon: lv,
+    };
+    this.saveProgressPatch({});
+    this.refreshHeroEquipmentInPlace();
+    if (!this.hud.upgradeModalEl.classList.contains('hidden')) {
+      this.openUpgradeShop(`Đã chỉnh cường hóa Vũ Khí sang +${lv}!`);
+    }
   }
 
   refreshSelectProgress() {
@@ -593,15 +886,56 @@ export class GameApp {
     });
   }
 
-  openStageMap() {
+  openStageMap(initialTab = null, feedbackText = '', feedbackIsError = false) {
+    if (initialTab === 'story' || initialTab === 'spire') {
+      this.activeCampaignTab = initialTab;
+    }
+    const maxUnlockedFloor = (this.progress.maxSpireFloor || 0) + 1;
+    if (!this.selectedSpireFloor || this.selectedSpireFloor < 1) {
+      this.selectedSpireFloor = maxUnlockedFloor;
+    }
+    const spireSweepStatus = getSpireSweepStatus(this.progress);
+
     this.hud.showStageMapModal({
       stages: STAGES,
       progress: this.progress,
       currentStageNumber: this.currentStageNumber,
+      activeTab: this.activeCampaignTab,
+      selectedSpireFloor: this.selectedSpireFloor,
+      spireSweepStatus,
+      spireFeedback: feedbackText,
+      spireFeedbackIsError: feedbackIsError,
+      onTabChange: (tab) => {
+        this.audio.unlock();
+        this.audio.playUiClick();
+        this.activeCampaignTab = tab;
+        if (tab === 'spire') {
+          this.selectedSpireFloor = Math.max(1, (this.progress.maxSpireFloor || 0) + 1);
+        }
+        this.openStageMap(tab);
+      },
       onSelectStage: (stageNumber) => {
         this.audio.unlock();
         this.audio.playUiClick();
         this.enterBattle(this.selectedClassId, stageNumber);
+      },
+      onSelectSpireFloor: (floorNumber) => {
+        this.audio.unlock();
+        this.audio.playUiClick();
+        this.selectedSpireFloor = floorNumber;
+        this.openStageMap('spire');
+      },
+      onChallengeSpireFloor: (floorNumber) => {
+        this.audio.unlock();
+        this.audio.playUiClick();
+        this.enterSpireBattle(this.selectedClassId, floorNumber);
+      },
+      onSweepSpire: () => {
+        this.handleSpireSweep();
+      },
+      onReturnCity: () => {
+        this.audio.playUiClick();
+        this.showCityHub();
       },
       onOpenUpgrade: () => {
         this.audio.unlock();
@@ -622,6 +956,29 @@ export class GameApp {
     });
   }
 
+  handleSpireSweep() {
+    this.audio.unlock();
+    const cls = CLASSES[this.selectedClassId] || CLASSES.knight;
+    const res = executeSpireSweep(this.progress, cls);
+    if (!res.ok) {
+      this.openStageMap('spire', res.reason, true);
+      return;
+    }
+    persistSaveData(this.progress);
+    this.refreshSelectProgress();
+    this.hud.updateHudGold(this.progress.gold);
+    this.cityView.updateTopBar();
+    this.cityView.updateMapBadges();
+    if (res.levelsGained > 0) this.audio.playLevelUp();
+    else this.audio.playUpgrade();
+
+    const costNote = res.isFree ? 'miễn phí' : `tốn ${res.costGold} Vàng`;
+    const lvNote = res.levelsGained > 0 ? ` • 🎉 Lên cấp Lv.${res.newLevel}!` : '';
+    const msg = `✓ Càn quét Tầng 1→${res.targetFloor} (${costNote}): +${res.goldGained} Vàng • +${res.soulGained} Chiến Hồn • +${res.expGained} EXP (${res.chestCount} rương)${lvNote}`;
+    this.cityView.showToast(msg, false);
+    this.openStageMap('spire', msg, false);
+  }
+
   openUpgradeShop(feedbackText = '', feedbackIsError = false, flashedId = null) {
     const cls = CLASSES[this.selectedClassId] || CLASSES.knight;
     const effectiveStats = computeHeroEffectiveStats(cls, this.progress);
@@ -633,6 +990,10 @@ export class GameApp {
       feedbackIsError,
       flashedId,
       onBuyUpgrade: (upgradeId) => this.buyUpgrade(upgradeId),
+      onQuickChangeClass: (classId) => this.applyQuickClassChange(classId),
+      onQuickChangeCompanion: (compId) => this.applyQuickCompanionChange(compId),
+      onQuickChangeWing: (wingId) => this.applyQuickWingChange(wingId),
+      onQuickChangeWeaponEnhance: (lv) => this.applyQuickWeaponEnhanceChange(lv),
       onClose: () => {
         this.audio.playUiClick();
         this.refreshSelectProgress();
@@ -669,8 +1030,12 @@ export class GameApp {
 
     this.refreshSelectProgress();
     this.hud.updateHudGold(this.progress.gold);
-    if (this.mode === 'select') {
+    if (this.mode === 'battle') {
+      this.refreshHeroEquipmentInPlace();
+    } else {
       this.setupBattleEntities(this.selectedClassId, this.currentStageNumber);
+      this.cityView.updateTopBar();
+      this.cityView.updateMapBadges();
     }
     this.openUpgradeShop(
       `✓ Cường hóa thành công ${cfg.name} lên Cấp ${curLv + 1}! Tiến độ đã tự động lưu.`,
@@ -689,26 +1054,41 @@ export class GameApp {
   performResetSave() {
     clearSaveData();
     this.progress = createDefaultSave('knight', 'solaris_ignis');
+    this.cityManager.setProgress(this.progress);
     persistSaveData(this.progress);
     this.selectedClassId = this.progress.selectedClassId;
     this.selectedCompanionId = this.progress.selectedCompanionId;
     this.currentStageNumber = 1;
+    this.currentBattleMode = 'story';
+    this.currentSpireFloor = 1;
+    this.selectedSpireFloor = 1;
+    this.activeCampaignTab = 'story';
     this.audio.playUiClick();
+    this.hud.syncQuickEquipmentBadges(this.progress);
+    this.highlightSelectedCard();
+    this.highlightSelectedCompanionCard();
+    this.setupBattleEntities(this.selectedClassId, this.currentStageNumber);
     this.hud.updateHudGold(this.progress.gold);
-    this.showClassSelect();
+    this.showCityHub();
+    this.cityView.showToast('Đã đặt lại tiến độ game về Lv.1, 0 Vàng, Thành Chính Lv.1.');
     this.hud.setTicker('Đã đặt lại tiến độ game về Lv.1, 0 Vàng, mở khóa Ải 1.');
   }
 
   setupBattleEntities(classId, stageNumber = 1) {
-    const cls = CLASSES[classId] || CLASSES.knight;
     const stage = getStageByNumber(stageNumber);
+    this.setupBattleEntitiesForStage(classId, stage);
+  }
+
+  setupBattleEntitiesForStage(classId, stage) {
+    const cls = CLASSES[classId] || CLASSES.knight;
     const companionData = getCompanionById(this.selectedCompanionId);
     const effectiveStats = computeHeroEffectiveStats(cls, this.progress);
 
     const charAnims = this.assetLoader.getCharacterAnims(cls.spriteKey);
     const playerSprite = new SpritePlayer(charAnims, 'idle');
 
-    const wingEntry = this.assetLoader.getWing(cls.wingsKey);
+    const wingKey = effectiveStats.wing?.visual?.spriteKey || cls.wingsKey;
+    const wingEntry = this.assetLoader.getWing(wingKey);
     const wingsPlayer = new SpritePlayer({ idle: wingEntry }, 'idle');
 
     this.state.stage = stage;
@@ -739,11 +1119,16 @@ export class GameApp {
       hp: effectiveStats.maxHp,
       atk: effectiveStats.atk,
       def: effectiveStats.def,
+      speed: effectiveStats.speed,
+      evasion: effectiveStats.evasion,
       critRate: effectiveStats.critRate,
       critDamage: effectiveStats.critDamage,
       maxRage: effectiveStats.maxRage,
       rage: effectiveStats.startRage,
       skillDamageMultiplier: effectiveStats.skillDamageMultiplier,
+      wing: effectiveStats.wing,
+      weaponEnhance: effectiveStats.weaponEnhance,
+      weaponVisual: effectiveStats.weaponVisual,
       statuses: [],
       emblem: cls.emblem,
       idlePhase: 0,
@@ -816,19 +1201,36 @@ export class GameApp {
   }
 
   handleBattleEnd({ outcome, stage, stats }) {
+    const isSpire = stage && stage.mode === 'spire';
     let rewardReport = null;
     if (outcome === 'VICTORY') {
       const cls = CLASSES[this.selectedClassId] || CLASSES.knight;
-      rewardReport = applyBattleVictoryRewards(this.progress, stage, STAGES.length, cls);
+      if (isSpire) {
+        rewardReport = applySpireVictoryRewards(this.progress, stage, cls);
+        this.currentSpireFloor = rewardReport.floorNumber;
+        this.selectedSpireFloor = (this.progress.maxSpireFloor || 0) + 1;
+      } else {
+        rewardReport = applyBattleVictoryRewards(this.progress, stage, STAGES.length, cls);
+        if (rewardReport.newlyUnlockedStageNumber) {
+          this.currentStageNumber = Math.max(
+            this.currentStageNumber,
+            rewardReport.newlyUnlockedStageNumber
+          );
+        }
+      }
       persistSaveData(this.progress);
       this.refreshSelectProgress();
       this.hud.updateHudGold(this.progress.gold);
+      this.cityView.updateTopBar();
+      this.cityView.updateMapBadges();
       if (rewardReport.levelsGained > 0) {
         this.audio.playLevelUp();
       }
     }
 
-    const hasNextStage = STAGES.some((s) => s.number === stage.number + 1);
+    const hasNextStage = isSpire
+      ? true
+      : STAGES.some((s) => s.number === stage.number + 1);
     this.hud.showResultModal({
       outcome,
       stage,
@@ -836,16 +1238,33 @@ export class GameApp {
       progress: this.progress,
       rewardReport,
       hasNextStage,
-      onNextStage: () => this.enterBattle(this.selectedClassId, stage.number + 1),
+      isSpire,
+      onNextStage: () => {
+        if (isSpire) {
+          this.enterSpireBattle(this.selectedClassId, (stage.floorNumber || stage.number) + 1);
+        } else {
+          this.enterBattle(this.selectedClassId, stage.number + 1);
+        }
+      },
+      onReturnCity: () => {
+        this.audio.playUiClick();
+        this.showCityHub();
+      },
       onOpenUpgrade: () => {
         this.audio.playUiClick();
         this.openUpgradeShop();
       },
       onOpenStageMap: () => {
         this.audio.playUiClick();
-        this.openStageMap();
+        this.openStageMap(isSpire ? 'spire' : 'story');
       },
-      onRetry: () => this.enterBattle(this.selectedClassId, stage.number),
+      onRetry: () => {
+        if (isSpire) {
+          this.enterSpireBattle(this.selectedClassId, stage.floorNumber || stage.number);
+        } else {
+          this.enterBattle(this.selectedClassId, stage.number);
+        }
+      },
       onChangeClass: () => this.showClassSelect(),
     });
   }
@@ -927,6 +1346,7 @@ export class GameApp {
       isUltimate: Boolean(meta.isUltimate),
       flipX: Boolean(meta.flipX),
       skipGroundDecal: Boolean(meta.skipGroundDecal),
+      equipProfile: meta.equipProfile || null,
     });
   }
 
@@ -950,7 +1370,9 @@ export class GameApp {
       const dt = Math.min(0.05, Math.max(0, (now - this.lastFrameTime) / 1000));
       this.lastFrameTime = now;
       this.update(dt);
-      this.renderer.render(this.state, this.elapsedTime);
+      if (this.mode !== 'city') {
+        this.renderer.render(this.state, this.elapsedTime);
+      }
       this.rafId = window.requestAnimationFrame(tick);
     };
     this.rafId = window.requestAnimationFrame(tick);
@@ -1004,6 +1426,16 @@ export class GameApp {
   }
 
   update(dt) {
+    // Live City Hub timer updates (real-time Date.now() progress)
+    if (this.mode === 'city') {
+      this.cityTickAcc += dt;
+      if (this.cityTickAcc >= 0.5) {
+        this.cityTickAcc = 0;
+        this.cityView.refreshLiveState();
+      }
+      return;
+    }
+
     // QTE bar always advances smoothly in real time
     this.qte.update(dt);
 

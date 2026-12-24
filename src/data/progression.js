@@ -1,3 +1,14 @@
+import {
+  ACADEMY_MAX_LEVEL,
+  ACADEMY_TECH_LIST,
+  computeAcademyBonuses,
+} from './academy.js';
+import { BUILDINGS } from './buildings.js';
+import { FARM_MAX_PLOTS, getSeedById } from './farm.js';
+import { MAX_WEAPON_ENHANCE, getWeaponVisualProfile } from './items.js';
+import { getLocalDateKey, getSpireSweepStatus } from './spire.js';
+import { DEFAULT_WING_ID, WING_LIST, getWingById } from './wings.js';
+
 export const SAVE_STORAGE_KEY = 'than_khuc_remake_save_v1';
 
 export const PROGRESSION_CONFIG = {
@@ -18,11 +29,11 @@ export const UPGRADE_CONFIG = {
     name: 'Vũ Khí',
     icon: '⚔',
     baseCost: 120,
-    costScale: 1.45,
-    maxLevel: 10,
+    costScale: 1.4,
+    maxLevel: MAX_WEAPON_ENHANCE,
     atkPerLevel: 16,
     critRatePerLevel: 0.015,
-    desc: 'Tăng Công kích & tỉ lệ Bạo kích',
+    desc: 'Tăng Công kích, Bạo kích & hiệu ứng phẩm chất (+0 → +15)',
   },
   armor: {
     id: 'armor',
@@ -59,17 +70,113 @@ function clampInt(value, min, max, fallback) {
   return Math.max(min, Math.min(max, Math.floor(num)));
 }
 
+export function createDefaultCityState(now = Date.now()) {
+  return {
+    buildings: {
+      town_hall: 1,
+      academy: 1,
+      farm: 1,
+    },
+    academy: {
+      atk: 0,
+      def: 0,
+      hp: 0,
+      crit: 0,
+      economy: 0,
+    },
+    lastGoldCollectAt: now,
+    farmPlots: Array(FARM_MAX_PLOTS).fill(null),
+  };
+}
+
+export function sanitizeCityState(rawCity, now = Date.now()) {
+  const base = createDefaultCityState(now);
+  if (!rawCity || typeof rawCity !== 'object') return base;
+
+  const rawBuildings =
+    rawCity.buildings && typeof rawCity.buildings === 'object' ? rawCity.buildings : {};
+  const townHallLv = clampInt(rawBuildings.town_hall, 1, BUILDINGS.town_hall.maxLevel, 1);
+  const academyLv = clampInt(
+    rawBuildings.academy,
+    1,
+    Math.min(BUILDINGS.academy.maxLevel, townHallLv),
+    1
+  );
+  const farmLv = clampInt(
+    rawBuildings.farm,
+    1,
+    Math.min(BUILDINGS.farm.maxLevel, townHallLv),
+    1
+  );
+
+  // Migrate safely from old `academyLevels` or new `academy`
+  const rawAcademy =
+    rawCity.academy && typeof rawCity.academy === 'object'
+      ? rawCity.academy
+      : rawCity.academyLevels && typeof rawCity.academyLevels === 'object'
+        ? rawCity.academyLevels
+        : {};
+  const academyCap = Math.min(ACADEMY_MAX_LEVEL, academyLv);
+  const academy = {};
+  for (const tech of ACADEMY_TECH_LIST) {
+    academy[tech.id] = clampInt(rawAcademy[tech.id], 0, academyCap, 0);
+  }
+
+  const rawLastCollect = Number(rawCity.lastGoldCollectAt);
+  const lastGoldCollectAt =
+    Number.isFinite(rawLastCollect) && rawLastCollect > 0 && rawLastCollect <= now + 60000
+      ? rawLastCollect
+      : now;
+
+  const farmPlots = Array(FARM_MAX_PLOTS).fill(null);
+  if (Array.isArray(rawCity.farmPlots)) {
+    for (let i = 0; i < FARM_MAX_PLOTS; i += 1) {
+      const plot = rawCity.farmPlots[i];
+      if (!plot || typeof plot !== 'object') continue;
+      const seed = getSeedById(plot.seedId);
+      if (!seed) continue;
+      const plantedAt = Number(plot.plantedAt);
+      const durationMs = Number(plot.durationMs);
+      if (!Number.isFinite(plantedAt) || plantedAt <= 0) continue;
+      farmPlots[i] = {
+        seedId: seed.id,
+        plantedAt,
+        durationMs:
+          Number.isFinite(durationMs) && durationMs > 0 ? durationMs : seed.durationMs,
+      };
+    }
+  }
+
+  return {
+    buildings: {
+      town_hall: townHallLv,
+      academy: academyLv,
+      farm: farmLv,
+    },
+    academy,
+    lastGoldCollectAt,
+    farmPlots,
+  };
+}
+
 export function createDefaultSave(
   defaultClassId = 'knight',
-  defaultCompanionId = 'solaris_ignis'
+  defaultCompanionId = 'solaris_ignis',
+  defaultWingId = DEFAULT_WING_ID
 ) {
   return {
-    version: 2,
+    version: 5,
     selectedClassId: defaultClassId,
     selectedCompanionId: defaultCompanionId,
+    equippedWingId: defaultWingId,
     level: 1,
     exp: 0,
     gold: 0,
+    soulPoints: 0,
+    maxSpireFloor: 0,
+    spireLastFreeSweepDate: null,
+    spireGoldSweepsToday: 0,
+    spireGoldSweepDate: null,
     highestUnlockedStage: 1,
     clearedStages: [],
     lastStageNumber: 1,
@@ -78,31 +185,53 @@ export function createDefaultSave(
       armor: 0,
       skill: 0,
     },
+    city: createDefaultCityState(),
   };
 }
 
 export function sanitizeSaveData(raw, validClassIds, validCompanionIds, maxStageNumber = 5) {
-  const classSet = new Set(Array.isArray(validClassIds) ? validClassIds : ['knight', 'mage', 'archer']);
+  const classSet = new Set(
+    Array.isArray(validClassIds) ? validClassIds : ['knight', 'dual_blade', 'mage', 'archer']
+  );
   const compSet = new Set(
     Array.isArray(validCompanionIds)
       ? validCompanionIds
       : ['solaris_ignis', 'glacia_frost', 'volt_zephyr']
   );
+  const wingSet = new Set(WING_LIST.map((w) => w.id));
   const defaultClass = Array.isArray(validClassIds) && validClassIds[0] ? validClassIds[0] : 'knight';
   const defaultComp =
     Array.isArray(validCompanionIds) && validCompanionIds[0] ? validCompanionIds[0] : 'solaris_ignis';
 
-  const base = createDefaultSave(defaultClass, defaultComp);
+  const base = createDefaultSave(defaultClass, defaultComp, DEFAULT_WING_ID);
   if (!raw || typeof raw !== 'object') return base;
 
   const selectedClassId = classSet.has(raw.selectedClassId) ? raw.selectedClassId : base.selectedClassId;
   const selectedCompanionId = compSet.has(raw.selectedCompanionId)
     ? raw.selectedCompanionId
     : base.selectedCompanionId;
+  const equippedWingId = wingSet.has(raw.equippedWingId) ? raw.equippedWingId : base.equippedWingId;
 
   const level = clampInt(raw.level, 1, PROGRESSION_CONFIG.maxLevel, 1);
   const exp = clampInt(raw.exp, 0, 9999999, 0);
   const gold = clampInt(raw.gold, 0, 99999999, 0);
+  const rawSoul =
+    raw.soulPoints !== undefined && raw.soulPoints !== null
+      ? raw.soulPoints
+      : raw.city && raw.city.soulPoints !== undefined
+        ? raw.city.soulPoints
+        : 0;
+  const soulPoints = clampInt(rawSoul, 0, 99999999, 0);
+  const maxSpireFloor = clampInt(raw.maxSpireFloor, 0, 9999, 0);
+  const spireLastFreeSweepDate =
+    typeof raw.spireLastFreeSweepDate === 'string' && raw.spireLastFreeSweepDate.trim()
+      ? raw.spireLastFreeSweepDate.trim()
+      : null;
+  const spireGoldSweepDate =
+    typeof raw.spireGoldSweepDate === 'string' && raw.spireGoldSweepDate.trim()
+      ? raw.spireGoldSweepDate.trim()
+      : null;
+  const spireGoldSweepsToday = clampInt(raw.spireGoldSweepsToday, 0, 99, 0);
   const highestUnlockedStage = clampInt(raw.highestUnlockedStage, 1, maxStageNumber, 1);
   const lastStageNumber = clampInt(raw.lastStageNumber, 1, highestUnlockedStage, 1);
 
@@ -125,16 +254,23 @@ export function sanitizeSaveData(raw, validClassIds, validCompanionIds, maxStage
   };
 
   return {
-    version: 2,
+    version: 5,
     selectedClassId,
     selectedCompanionId,
+    equippedWingId,
     level,
     exp,
     gold,
+    soulPoints,
+    maxSpireFloor,
+    spireLastFreeSweepDate,
+    spireGoldSweepsToday,
+    spireGoldSweepDate,
     highestUnlockedStage,
     clearedStages,
     lastStageNumber,
     upgrades,
+    city: sanitizeCityState(raw.city),
   };
 }
 
@@ -195,6 +331,10 @@ export function computeHeroEffectiveStats(classData, progress) {
   const armorLv = Math.max(0, Math.min(UPGRADE_CONFIG.armor.maxLevel, upg.armor || 0));
   const skillLv = Math.max(0, Math.min(UPGRADE_CONFIG.skill.maxLevel, upg.skill || 0));
 
+  const wing = getWingById(progress?.equippedWingId || DEFAULT_WING_ID);
+  const wingStats = wing.stats || { hp: 0, atk: 0, def: 0, critRate: 0 };
+  const weaponVisual = getWeaponVisualProfile(weaponLv);
+
   const growth = PROGRESSION_CONFIG.levelGrowth;
   const levelHp = Math.round(base.maxHp * growth.hpPct * extraLevels);
   const levelAtk = Math.round(base.atk * growth.atkPct * extraLevels);
@@ -210,16 +350,32 @@ export function computeHeroEffectiveStats(classData, progress) {
   const skillBonusMult = skillLv * UPGRADE_CONFIG.skill.skillMultPerLevel;
   const skillDamageMultiplier = Number((1 + skillBonusMult).toFixed(4));
 
+  const rawMaxHp = base.maxHp + levelHp + armorHp + (wingStats.hp || 0);
+  const rawAtk = base.atk + levelAtk + weaponAtk + (wingStats.atk || 0);
+  const rawDef = base.def + levelDef + armorDef + (wingStats.def || 0);
+  const rawCritRate = base.critRate + levelCrit + weaponCrit + (wingStats.critRate || 0);
+
+  const academy = computeAcademyBonuses(progress?.city?.academy || progress?.city?.academyLevels);
+  const academyHp = Math.round(rawMaxHp * academy.hpPct);
+  const academyAtk = Math.round(rawAtk * academy.atkPct);
+  const academyDef = Math.round(rawDef * academy.defPct);
+  const academyCrit = academy.critPct;
+
   return {
     level: lv,
-    maxHp: base.maxHp + levelHp + armorHp,
-    atk: base.atk + levelAtk + weaponAtk,
-    def: base.def + levelDef + armorDef,
-    critRate: Math.min(0.85, base.critRate + levelCrit + weaponCrit),
+    maxHp: rawMaxHp + academyHp,
+    atk: rawAtk + academyAtk,
+    def: rawDef + academyDef,
+    speed: base.speed || 100,
+    evasion: Math.min(0.55, base.evasion || 0.05),
+    critRate: Math.min(0.95, rawCritRate + academyCrit),
     critDamage: base.critDamage,
     maxRage: base.maxRage,
     startRage: base.startRage,
     skillDamageMultiplier,
+    wing,
+    weaponEnhance: weaponLv,
+    weaponVisual,
     bonuses: {
       levelHp,
       levelAtk,
@@ -229,21 +385,40 @@ export function computeHeroEffectiveStats(classData, progress) {
       weaponCrit,
       armorHp,
       armorDef,
+      wingHp: wingStats.hp || 0,
+      wingAtk: wingStats.atk || 0,
+      wingDef: wingStats.def || 0,
+      wingCrit: wingStats.critRate || 0,
       skillPct: Math.round(skillBonusMult * 100),
+      academyHp,
+      academyAtk,
+      academyDef,
+      academyCrit,
+      academyAtkPct: Math.round(academy.atkPct * 100),
+      academyHpPct: Math.round(academy.hpPct * 100),
+      academyDefPct: Math.round(academy.defPct * 100),
+      academyCritPct: Math.round(academy.critPct * 100),
+      academyGoldRatePct: Math.round(academy.goldRatePct * 100),
     },
   };
 }
 
-export function applyBattleVictoryRewards(progress, stage, totalStages, classData) {
-  const rewards = (stage && stage.rewards) || { gold: 100, exp: 80 };
-  const goldGained = Math.max(0, Math.round(rewards.gold || 0));
-  const expGained = Math.max(0, Math.round(rewards.exp || 0));
+export function computeCombatPower(effectiveStats) {
+  if (!effectiveStats) return 0;
+  const hpScore = (effectiveStats.maxHp || 0) * 0.45;
+  const atkScore = (effectiveStats.atk || 0) * 6.2;
+  const defScore = (effectiveStats.def || 0) * 3.8;
+  const critScore = (effectiveStats.critRate || 0) * 100 * 12;
+  const skillScore = ((effectiveStats.skillDamageMultiplier || 1) - 1) * 100 * 15;
+  return Math.max(0, Math.round(hpScore + atkScore + defScore + critScore + skillScore));
+}
 
-  const statsBefore = computeHeroEffectiveStats(classData, progress);
-  const prevLevel = progress.level;
+export function grantHeroExp(progress, expAmount, classData) {
+  const safeExp = Math.max(0, Math.round(Number(expAmount) || 0));
+  const statsBefore = classData ? computeHeroEffectiveStats(classData, progress) : null;
+  const prevLevel = progress.level || 1;
 
-  progress.gold = (progress.gold || 0) + goldGained;
-  progress.exp = (progress.exp || 0) + expGained;
+  progress.exp = (progress.exp || 0) + safeExp;
 
   let levelsGained = 0;
   while (progress.level < PROGRESSION_CONFIG.maxLevel) {
@@ -256,6 +431,33 @@ export function applyBattleVictoryRewards(progress, stage, totalStages, classDat
   if (progress.level >= PROGRESSION_CONFIG.maxLevel) {
     progress.exp = 0;
   }
+
+  const statsAfter = classData ? computeHeroEffectiveStats(classData, progress) : null;
+
+  return {
+    expGained: safeExp,
+    prevLevel,
+    newLevel: progress.level,
+    levelsGained,
+    statGains:
+      statsBefore && statsAfter
+        ? {
+            maxHp: statsAfter.maxHp - statsBefore.maxHp,
+            atk: statsAfter.atk - statsBefore.atk,
+            def: statsAfter.def - statsBefore.def,
+            critRate: Number((statsAfter.critRate - statsBefore.critRate).toFixed(4)),
+          }
+        : { maxHp: 0, atk: 0, def: 0, critRate: 0 },
+  };
+}
+
+export function applyBattleVictoryRewards(progress, stage, totalStages, classData) {
+  const rewards = (stage && stage.rewards) || { gold: 100, exp: 80 };
+  const goldGained = Math.max(0, Math.round(rewards.gold || 0));
+  const expGained = Math.max(0, Math.round(rewards.exp || 0));
+
+  progress.gold = (progress.gold || 0) + goldGained;
+  const expReport = grantHeroExp(progress, expGained, classData);
 
   if (!Array.isArray(progress.clearedStages)) {
     progress.clearedStages = [];
@@ -270,20 +472,97 @@ export function applyBattleVictoryRewards(progress, stage, totalStages, classDat
   progress.highestUnlockedStage = nextUnlocked;
   progress.lastStageNumber = stage.number;
 
-  const statsAfter = computeHeroEffectiveStats(classData, progress);
-
   return {
     goldGained,
     expGained,
-    prevLevel,
-    newLevel: progress.level,
-    levelsGained,
-    statGains: {
-      maxHp: statsAfter.maxHp - statsBefore.maxHp,
-      atk: statsAfter.atk - statsBefore.atk,
-      def: statsAfter.def - statsBefore.def,
-      critRate: Number((statsAfter.critRate - statsBefore.critRate).toFixed(4)),
-    },
+    prevLevel: expReport.prevLevel,
+    newLevel: expReport.newLevel,
+    levelsGained: expReport.levelsGained,
+    statGains: expReport.statGains,
     newlyUnlockedStageNumber: nextUnlocked > prevUnlocked ? nextUnlocked : null,
+  };
+}
+
+export function applySpireVictoryRewards(progress, spireStage, classData) {
+  const rw = (spireStage && spireStage.rewards) || {
+    gold: 85,
+    soul: 30,
+    exp: 70,
+    chestName: 'Rương Thí Luyện',
+    chestGold: 35,
+    chestSoul: 20,
+  };
+  const chestGold = Math.max(0, Math.round(rw.chestGold || 0));
+  const chestSoul = Math.max(0, Math.round(rw.chestSoul || 0));
+  const goldGained = Math.max(0, Math.round((rw.gold || 0) + chestGold));
+  const soulGained = Math.max(0, Math.round((rw.soul || 0) + chestSoul));
+  const expGained = Math.max(0, Math.round(rw.exp || 0));
+  const floorNumber = Math.max(1, Math.floor(Number(spireStage?.floorNumber || spireStage?.number) || 1));
+
+  progress.gold = (progress.gold || 0) + goldGained;
+  progress.soulPoints = (progress.soulPoints || 0) + soulGained;
+  const expReport = grantHeroExp(progress, expGained, classData);
+
+  const prevMaxFloor = Math.max(0, Math.floor(Number(progress.maxSpireFloor) || 0));
+  const isNewRecord = floorNumber > prevMaxFloor;
+  if (isNewRecord) {
+    progress.maxSpireFloor = floorNumber;
+  }
+
+  return {
+    goldGained,
+    soulGained,
+    expGained,
+    chestName: rw.chestName || 'Rương Thí Luyện',
+    chestGold,
+    chestSoul,
+    floorNumber,
+    isNewRecord,
+    newMaxFloor: progress.maxSpireFloor || 0,
+    prevLevel: expReport.prevLevel,
+    newLevel: expReport.newLevel,
+    levelsGained: expReport.levelsGained,
+    statGains: expReport.statGains,
+  };
+}
+
+export function executeSpireSweep(progress, classData, now = Date.now()) {
+  const status = getSpireSweepStatus(progress, now);
+  if (!status.available) {
+    return { ok: false, reason: status.reason };
+  }
+  if (!status.canSweep) {
+    return { ok: false, reason: status.reason };
+  }
+
+  const todayKey = getLocalDateKey(now);
+  if (status.isFree) {
+    progress.spireLastFreeSweepDate = todayKey;
+  } else {
+    progress.gold = Math.max(0, (progress.gold || 0) - status.costGold);
+    if (progress.spireGoldSweepDate !== todayKey) {
+      progress.spireGoldSweepDate = todayKey;
+      progress.spireGoldSweepsToday = 1;
+    } else {
+      progress.spireGoldSweepsToday = (progress.spireGoldSweepsToday || 0) + 1;
+    }
+  }
+
+  progress.gold = (progress.gold || 0) + status.rewards.gold;
+  progress.soulPoints = (progress.soulPoints || 0) + status.rewards.soul;
+  const expReport = grantHeroExp(progress, status.rewards.exp, classData);
+
+  return {
+    ok: true,
+    isFree: status.isFree,
+    costGold: status.costGold,
+    targetFloor: status.targetFloor,
+    goldGained: status.rewards.gold,
+    soulGained: status.rewards.soul,
+    expGained: status.rewards.exp,
+    chestCount: status.rewards.chestCount,
+    levelsGained: expReport.levelsGained,
+    prevLevel: expReport.prevLevel,
+    newLevel: expReport.newLevel,
   };
 }

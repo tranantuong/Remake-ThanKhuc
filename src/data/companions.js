@@ -166,7 +166,7 @@ export const COMPANIONS = {
 
   glacia_frost: {
     id: 'glacia_frost',
-    spriteKey: 'water_serpent',
+    spriteKey: 'water_shark',
     name: 'Băng Linh Glacia',
     element: 'ice',
     elementLabel: 'Băng',
@@ -267,6 +267,7 @@ export const COMPANION_LIST = [
 
 export const DEFAULT_COMPANION_BY_CLASS = {
   knight: 'solaris_ignis',
+  dual_blade: 'volt_zephyr',
   mage: 'glacia_frost',
   archer: 'volt_zephyr',
 };

@@ -39,6 +39,7 @@ export const STAGES = [
         slotIndex: 0,
         spriteKey: 'goblin_raider',
         archetype: 'goblin_raider',
+        attackType: 'melee',
         element: 'earth',
         palette: {
           skin: '#5f8f47',
@@ -62,6 +63,7 @@ export const STAGES = [
         slotIndex: 1,
         spriteKey: 'skeleton_knight',
         archetype: 'skeleton_knight',
+        attackType: 'melee',
         element: 'dark',
         palette: {
           skin: '#d9d3c3',
@@ -85,6 +87,7 @@ export const STAGES = [
         slotIndex: 2,
         spriteKey: 'orc_shaman',
         archetype: 'orc_shaman',
+        attackType: 'ranged',
         element: 'fire',
         palette: {
           skin: '#4f7a4b',
@@ -136,6 +139,7 @@ export const STAGES = [
         slotIndex: 0,
         spriteKey: 'skeleton_knight',
         archetype: 'skeleton_knight',
+        attackType: 'melee',
         element: 'dark',
         palette: {
           skin: '#e0d9c8',
@@ -160,6 +164,7 @@ export const STAGES = [
         spriteKey: 'skeleton_knight',
         spriteFilter: 'hue-rotate(65deg) saturate(1.25)',
         archetype: 'dark_warden',
+        attackType: 'melee',
         element: 'dark',
         palette: {
           skin: '#d7cce8',
@@ -183,6 +188,7 @@ export const STAGES = [
         slotIndex: 2,
         spriteKey: 'orc_shaman',
         archetype: 'orc_shaman',
+        attackType: 'ranged',
         element: 'fire',
         palette: {
           skin: '#556e43',
@@ -235,6 +241,7 @@ export const STAGES = [
         spriteKey: 'goblin_raider',
         spriteFilter: 'hue-rotate(34deg) saturate(1.38) brightness(0.92)',
         archetype: 'goblin_raider',
+        attackType: 'melee',
         element: 'earth',
         palette: {
           skin: '#4fa357',
@@ -259,6 +266,7 @@ export const STAGES = [
         spriteKey: 'orc_shaman',
         spriteFilter: 'hue-rotate(88deg) saturate(1.32) brightness(0.92)',
         archetype: 'orc_shaman',
+        attackType: 'ranged',
         element: 'fire',
         palette: {
           skin: '#3d704a',
@@ -283,6 +291,7 @@ export const STAGES = [
         spriteKey: 'skeleton_knight',
         spriteFilter: 'hue-rotate(112deg) saturate(1.22) brightness(0.92)',
         archetype: 'skeleton_knight',
+        attackType: 'melee',
         element: 'dark',
         palette: {
           skin: '#c7dcc0',
@@ -335,6 +344,7 @@ export const STAGES = [
         spriteKey: 'skeleton_knight',
         spriteFilter: 'hue-rotate(-28deg) saturate(1.4) contrast(1.08)',
         archetype: 'dark_warden',
+        attackType: 'melee',
         element: 'dark',
         palette: {
           skin: '#e0cfc8',
@@ -359,6 +369,7 @@ export const STAGES = [
         spriteKey: 'orc_shaman',
         spriteFilter: 'hue-rotate(-22deg) saturate(1.42) brightness(0.95)',
         archetype: 'orc_shaman',
+        attackType: 'ranged',
         element: 'fire',
         palette: {
           skin: '#6e4738',
@@ -383,6 +394,7 @@ export const STAGES = [
         spriteKey: 'goblin_raider',
         spriteFilter: 'hue-rotate(-38deg) saturate(1.38) brightness(0.92)',
         archetype: 'goblin_raider',
+        attackType: 'melee',
         element: 'fire',
         palette: {
           skin: '#7a4d3a',
@@ -436,6 +448,7 @@ export const STAGES = [
         spriteKey: 'goblin_raider',
         spriteFilter: 'hue-rotate(-45deg) saturate(1.3) brightness(0.92)',
         archetype: 'goblin_raider',
+        attackType: 'melee',
         element: 'fire',
         palette: {
           skin: '#6e343e',
@@ -468,6 +481,7 @@ export const STAGES = [
         fallbackSpriteFilter: 'hue-rotate(-46deg) saturate(1.48) contrast(1.15) brightness(0.92)',
         bossAuraColor: '#ff385c',
         archetype: 'dark_lord_boss',
+        attackType: 'melee',
         specialSkillId: 'boss_cataclysm',
         element: 'dark',
         palette: {
@@ -494,6 +508,7 @@ export const STAGES = [
         spriteKey: 'orc_shaman',
         spriteFilter: 'hue-rotate(-28deg) saturate(1.35) brightness(0.9)',
         archetype: 'orc_shaman',
+        attackType: 'ranged',
         element: 'dark',
         palette: {
           skin: '#523447',

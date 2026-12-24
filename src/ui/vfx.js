@@ -13,6 +13,37 @@ function pick(arr) {
   return arr[Math.floor(Math.random() * arr.length)];
 }
 
+function parseHexColor(hex) {
+  if (typeof hex !== 'string') return null;
+  const clean = hex.trim().replace('#', '');
+  if (clean.length === 3) {
+    return [
+      parseInt(clean[0] + clean[0], 16),
+      parseInt(clean[1] + clean[1], 16),
+      parseInt(clean[2] + clean[2], 16),
+    ];
+  }
+  if (clean.length === 6) {
+    return [
+      parseInt(clean.slice(0, 2), 16),
+      parseInt(clean.slice(2, 4), 16),
+      parseInt(clean.slice(4, 6), 16),
+    ];
+  }
+  return null;
+}
+
+function blendHexColors(baseHex, tintHex, strength = 0.5) {
+  const a = parseHexColor(baseHex);
+  const b = parseHexColor(tintHex);
+  if (!a || !b) return tintHex || baseHex;
+  const t = Math.max(0, Math.min(1, strength));
+  const r = Math.round(a[0] + (b[0] - a[0]) * t);
+  const g = Math.round(a[1] + (b[1] - a[1]) * t);
+  const bl = Math.round(a[2] + (b[2] - a[2]) * t);
+  return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${bl.toString(16).padStart(2, '0')}`;
+}
+
 export class VfxSystem {
   constructor(assetLoader = null) {
     this.assetLoader = assetLoader;
@@ -299,9 +330,20 @@ export class VfxSystem {
     isUltimate = false,
     flipX = false,
     skipGroundDecal = false,
+    equipProfile = null,
   }) {
     const preset = VFX_ELEMENT_PRESETS[vfxType] || VFX_ELEMENT_PRESETS.slash;
-    const resolvedColor = color || preset.ringColor;
+    const eqScale = equipProfile && Number(equipProfile.vfxScale) > 0 ? equipProfile.vfxScale : 1.0;
+    const eqParticleMult =
+      equipProfile && Number(equipProfile.particleMult) > 0 ? equipProfile.particleMult : 1.0;
+    const eqTintStrength =
+      equipProfile && Number(equipProfile.tintStrength) > 0 ? equipProfile.tintStrength : 0;
+    const baseColor = color || preset.ringColor;
+    const resolvedColor =
+      eqTintStrength > 0 && equipProfile.vfxTint
+        ? blendHexColors(baseColor, equipProfile.vfxTint, vfxType === 'slash' ? Math.max(0.55, eqTintStrength) : eqTintStrength * 0.65)
+        : baseColor;
+    const scaledSize = scale * eqScale;
     const perfectBoost = isPerfect ? 1.35 : 1.0;
 
     // Layer 1: Ground Decal (if not already spawned during cast/attack windup)
@@ -311,7 +353,7 @@ export class VfxSystem {
         y,
         vfxType,
         color: resolvedColor,
-        scale,
+        scale: scaledSize,
         isPerfect,
         isUltimate,
       });
@@ -332,14 +374,17 @@ export class VfxSystem {
       spritePlayer.play('play', { restart: true, returnTo: 'play' });
     }
 
-    const coreScale = scale * (isPerfect ? 1.2 : 1) * (isCrit ? 1.08 : 1);
+    const coreScale = scaledSize * (isPerfect ? 1.2 : 1) * (isCrit ? 1.08 : 1);
 
     this.spriteEffects.push({
       type: vfxType,
       x,
       y,
       color: resolvedColor,
-      secondaryColor: preset.secondaryColor || '#ffffff',
+      secondaryColor:
+        eqTintStrength >= 0.7 && equipProfile?.rarity?.secondaryColor
+          ? equipProfile.rarity.secondaryColor
+          : preset.secondaryColor || '#ffffff',
       scale: coreScale,
       flipX,
       elapsed: 0,
@@ -347,18 +392,31 @@ export class VfxSystem {
       spritePlayer,
     });
 
-    // Core burst sparks
-    const burstMult = (isPerfect ? 1.45 : 1) * (isCrit ? 1.2 : 1) * (isUltimate ? 1.35 : 1);
-    const count = Math.min(64, Math.round(preset.count * burstMult));
+    // Core burst sparks (amplified by equipment rarity/enhancement)
+    const burstMult = (isPerfect ? 1.45 : 1) * (isCrit ? 1.2 : 1) * (isUltimate ? 1.35 : 1) * eqParticleMult;
+    const count = Math.min(92, Math.round(preset.count * burstMult));
     const originY = vfxType === 'shield' ? y - 72 : y - 56;
     this.spawnParticles(x, originY, preset, resolvedColor, count, burstMult);
+
+    // Extra rarity highlight sparks on +11/+14+ weapons
+    if (eqTintStrength >= 0.7 && equipProfile?.rarity?.color) {
+      const bonusColor = equipProfile.rarity.secondaryColor || equipProfile.rarity.color;
+      this.spawnParticles(
+        x,
+        originY,
+        preset,
+        bonusColor,
+        Math.round(8 * eqParticleMult),
+        Math.min(1.4, burstMult)
+      );
+    }
 
     // Layer 3: Impact (white-hot flash + shockwave rings, +35% on PERFECT)
     this.spawnImpact({
       x,
       y,
       color: resolvedColor,
-      scale,
+      scale: scaledSize,
       isPerfect,
       isCrit,
       isUltimate,
@@ -366,7 +424,11 @@ export class VfxSystem {
     });
 
     // Layer 4: Aftermath (lingering embers / frost crystals / micro-bolts / smoke)
-    this.spawnAftermath(x, y, preset, resolvedColor, { isPerfect, isCrit, isUltimate });
+    this.spawnAftermath(x, y, preset, resolvedColor, {
+      isPerfect,
+      isCrit,
+      isUltimate: isUltimate || eqTintStrength >= 0.85,
+    });
   }
 
   spawnParticles(x, y, preset, primaryColor, count, speedScale = 1) {

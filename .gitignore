@@ -7,5 +7,7 @@ play.bat
 Thumbs.db
 scripts/all_classes_attack_raw.png
 scripts/all_enemies_attack_raw.png
+scripts/dual_blade_idle_raw.png
+scripts/dual_blade_attack_raw.png
 scripts/*_raw.*
 assets/spirits/*_raw.*

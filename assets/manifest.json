@@ -4,6 +4,28 @@
       "src": "assets/bg/stage_1.png",
       "width": 1920,
       "height": 1080
+    },
+    "city_hub": {
+      "src": "assets/bg/city_hub.png?v=4",
+      "width": 1920,
+      "height": 1080
+    }
+  },
+  "buildings": {
+    "town_hall": {
+      "src": "assets/buildings/town_hall.png",
+      "width": 2048,
+      "height": 2048
+    },
+    "academy": {
+      "src": "assets/buildings/academy.png",
+      "width": 2048,
+      "height": 2048
+    },
+    "farm": {
+      "src": "assets/buildings/farm.png",
+      "width": 2048,
+      "height": 2048
     }
   },
   "characters": {
@@ -87,6 +109,36 @@
         "anchorY": 0.9,
         "renderHeight": 300,
         "attackType": "ranged"
+      }
+    },
+    "dual_blade": {
+      "idle": {
+        "src": "assets/characters/dual_blade_idle.png",
+        "frameWidth": 1728,
+        "frameHeight": 2304,
+        "frameCount": 1,
+        "fps": 1,
+        "loop": true,
+        "hitFrame": -1,
+        "anchorX": 0.5,
+        "anchorY": 0.9,
+        "renderHeight": 265,
+        "attackType": "melee",
+        "meleeOffset": 112
+      },
+      "attack": {
+        "src": "assets/characters/dual_blade_attack_sheet.png",
+        "frameWidth": 384,
+        "frameHeight": 384,
+        "frameCount": 8,
+        "fps": 12,
+        "loop": false,
+        "hitFrame": [3, 5],
+        "anchorX": 0.5,
+        "anchorY": 0.9,
+        "renderHeight": 300,
+        "attackType": "melee",
+        "meleeOffset": 112
       }
     }
   },
@@ -197,7 +249,7 @@
         "renderHeight": 158
       }
     },
-    "water_serpent": {
+    "water_shark": {
       "idle": {
         "src": "assets/spirits/water_shark.png",
         "frameWidth": 512,

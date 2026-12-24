@@ -17,9 +17,11 @@ const EFFECT_COLORS = {
   heal: '#69f0ae',
   stun: '#ffeb3b',
   burn: '#ff7d30',
+  bleed: '#fb7185',
   poison: '#8dff5e',
   armor_break: '#ff8a80',
   crit_buff: '#b9ffcf',
+  evasion_buff: '#38bdf8',
   freeze: '#78eaff',
   superconduct: '#c997ff',
 };
@@ -353,7 +355,7 @@ export class CombatEngine {
 
     // Resolve DoTs on player at start of player turn
     const dotLogs = this.processDotEffects(this.player);
-    tickDownStatuses(this.player, ['shield', 'crit_buff', 'armor_break']);
+    tickDownStatuses(this.player, ['shield', 'crit_buff', 'evasion_buff', 'armor_break']);
 
     this.emitHudSync();
 
@@ -380,7 +382,7 @@ export class CombatEngine {
     const logs = [];
     if (!entity || entity.hp <= 0 || !Array.isArray(entity.statuses)) return logs;
 
-    const dotTypes = ['burn', 'poison'];
+    const dotTypes = ['burn', 'bleed', 'poison'];
     for (const type of dotTypes) {
       const status = getStatus(entity, type);
       if (!status) continue;
@@ -390,7 +392,8 @@ export class CombatEngine {
         Math.round((entity.kind === 'player' ? entity.maxHp * 0.06 : sourceAtk * status.value))
       );
       entity.hp = Math.max(0, entity.hp - dotDamage);
-      const label = type === 'burn' ? 'THIÊU ĐỐT' : 'TRÚNG ĐỘC';
+      const label =
+        type === 'burn' ? 'THIÊU ĐỐT' : type === 'bleed' ? 'XUẤT HUYẾT' : 'TRÚNG ĐỘC';
       this.emitFloatingText(
         entity.x,
         entity.y - (entity.headHeight || 150) * entity.scale - 4,
@@ -662,39 +665,61 @@ export class CombatEngine {
       duration: 0.62,
     });
 
+    const castStats = {
+      anyCrit: false,
+      totalDealt: 0,
+      triggeredReactions: [],
+      appliedElementEnemies: new Set(),
+      appliedEffectsEnemies: new Set(),
+      hitCount: 0,
+    };
+
     this.executeEntityAttack({
       attacker: this.player,
       target: target || targets[0],
       animState,
       skill,
       sid,
-      onHitFrame: () => {
+      onHitFrame: (hitIndex = 0, totalHits = 1) => {
         if (!this.isActiveSession(sid)) return;
-        let anyCrit = false;
-        let totalDealt = 0;
-        const triggeredReactions = [];
+        const hits = Math.max(1, Number(totalHits) || 1);
+        const isLastHit = hitIndex >= hits - 1;
+        castStats.hitCount += 1;
+
+        const equipProfile = this.player.weaponVisual || null;
 
         for (const enemy of targets) {
           if (enemy.hp <= 0) continue;
-          const result = this.calculateDamage(this.player, enemy, skill, qteResult);
+          const rawResult = this.calculateDamage(this.player, enemy, skill, qteResult);
+          const hitDamage = Math.max(
+            COMBAT_CONSTANTS.minDamage,
+            Math.round(rawResult.damage / hits)
+          );
+          const result = { damage: hitDamage, isCrit: rawResult.isCrit };
           enemy.hp = Math.max(0, enemy.hp - result.damage);
           enemy.impactFlash = 1.0;
           this.gainBossRageOnHit(enemy);
-          totalDealt += result.damage;
+          castStats.totalDealt += result.damage;
           this.stats.totalDamage += result.damage;
           if (result.isCrit) {
-            anyCrit = true;
+            castStats.anyCrit = true;
             this.stats.crits += 1;
           }
 
           this.emitVfx(
             skill.vfxKey,
             skill.vfxType,
-            enemy.x,
+            enemy.x + (hits > 1 ? (hitIndex % 2 === 0 ? -12 : 12) : 0),
             enemy.y,
             skill.vfxColor,
-            isUltimate ? 1.24 : 1.0,
-            { isPerfect, isCrit: result.isCrit, isUltimate }
+            (isUltimate ? 1.24 : 1.0) * (hits > 1 && !isLastHit ? 0.88 : 1.0),
+            {
+              isPerfect,
+              isCrit: result.isCrit,
+              isUltimate,
+              equipProfile,
+              flipX: hits > 1 && hitIndex % 2 === 1,
+            }
           );
           if (enemy.hp > 0) {
             enemy.spritePlayer.play('hurt', { restart: true, returnTo: 'idle' });
@@ -709,30 +734,38 @@ export class CombatEngine {
               : `-${result.damage}`;
           const textColor = result.isCrit ? '#ffe066' : isPerfect ? '#ffea80' : '#ffdf9e';
           const textVariant = result.isCrit ? 'crit' : isPerfect ? 'perfect' : 'normal';
+          const staggerX = hits > 1 ? (hitIndex % 2 === 0 ? -20 : 22) : 0;
+          const staggerY = hits > 1 ? -hitIndex * 22 : 0;
           this.emitFloatingText(
-            enemy.x,
-            enemy.y - (enemy.headHeight || 150) * enemy.scale - 6,
+            enemy.x + staggerX,
+            enemy.y - (enemy.headHeight || 150) * enemy.scale - 6 + staggerY,
             textLabel,
             textColor,
             result.isCrit ? 30 : isPerfect ? 28 : 24,
             { variant: textVariant }
           );
 
-          // Elemental reaction check
+          // Elemental reaction check (once per target per cast)
           let reactionStatusType = null;
-          if (enemy.hp > 0 && skill.element) {
+          if (enemy.hp > 0 && skill.element && !castStats.appliedElementEnemies.has(enemy.id)) {
+            castStats.appliedElementEnemies.add(enemy.id);
             const elRes = this.applyElementalHit(enemy, skill.element, { isUltimate });
             if (elRes && elRes.type === 'reaction') {
-              totalDealt += elRes.damage;
+              castStats.totalDealt += elRes.damage;
               reactionStatusType = elRes.reaction.statusEffect?.type || null;
-              if (!triggeredReactions.includes(elRes.reaction.name)) {
-                triggeredReactions.push(elRes.reaction.name);
+              if (!castStats.triggeredReactions.includes(elRes.reaction.name)) {
+                castStats.triggeredReactions.push(elRes.reaction.name);
               }
             }
           }
 
-          // Apply secondary effects (avoid duplicate floating text if reaction applied same status)
-          if (enemy.hp > 0 && Array.isArray(skill.effects)) {
+          // Apply secondary effects once per enemy per cast
+          if (
+            enemy.hp > 0 &&
+            Array.isArray(skill.effects) &&
+            !castStats.appliedEffectsEnemies.has(enemy.id)
+          ) {
+            castStats.appliedEffectsEnemies.add(enemy.id);
             this.applyTargetEffects(enemy, skill.effects, qteResult, reactionStatusType);
           } else if (enemy.hp <= 0) {
             this.emitFloatingText(
@@ -746,30 +779,41 @@ export class CombatEngine {
           }
         }
 
-        this.emitSfx('skill', { vfxType: skill.vfxType, isPerfect, isCrit: anyCrit, isUltimate });
-        this.emitSfx('hit', { isCrit: anyCrit || isPerfect });
+        this.emitSfx('skill', {
+          vfxType: skill.vfxType,
+          isPerfect,
+          isCrit: castStats.anyCrit,
+          isUltimate,
+        });
+        this.emitSfx('hit', { isCrit: castStats.anyCrit || isPerfect });
 
-        // Synchronized hitstop (~65-70ms) right on hitFrame
-        const hitstopMs =
-          isPerfect || isUltimate || anyCrit || skill.hasQte
+        // Synchronized hitstop (~50ms intermediate hits, ~70ms final/perfect hit)
+        const hitstopMs = !isLastHit
+          ? 48
+          : isPerfect || isUltimate || castStats.anyCrit || skill.hasQte
             ? Math.max(QTE_CONFIG.grades.PERFECT.hitstopMs, COMBAT_CONSTANTS.hitFrameHitstopMs)
             : 65;
         this.emitHitstop(hitstopMs);
 
-        const shakeMag = isPerfect
-          ? Math.max(QTE_CONFIG.grades.PERFECT.shakeMagnitude, anyCrit || isUltimate ? 13 : 11)
-          : anyCrit || isUltimate
-            ? 9.5
-            : qteResult && qteResult.grade === 'GOOD'
-              ? 7
-              : 5.5;
-        const shakeDur = isPerfect ? 0.26 : anyCrit || isUltimate ? 0.22 : 0.14;
+        const shakeMag = !isLastHit
+          ? 5.5
+          : isPerfect
+            ? Math.max(QTE_CONFIG.grades.PERFECT.shakeMagnitude, castStats.anyCrit || isUltimate ? 13 : 11)
+            : castStats.anyCrit || isUltimate
+              ? 9.5
+              : qteResult && qteResult.grade === 'GOOD'
+                ? 7
+                : 5.5;
+        const shakeDur = !isLastHit ? 0.12 : isPerfect ? 0.26 : castStats.anyCrit || isUltimate ? 0.22 : 0.14;
         this.emitShake(shakeMag, shakeDur);
         this.emitHudSync();
 
         const reactionSuffix =
-          triggeredReactions.length > 0 ? ` • Phản ứng: ${triggeredReactions.join(', ')}!` : '';
-        const summary = `${skill.name}${qteTag} gây tổng ${totalDealt} sát thương${anyCrit ? ' (BẠO KÍCH!)' : ''}${skill.rageGain > 0 ? ` • +${skill.rageGain} Nộ` : ''}${reactionSuffix}`;
+          castStats.triggeredReactions.length > 0
+            ? ` • Phản ứng: ${castStats.triggeredReactions.join(', ')}!`
+            : '';
+        const hitSuffix = hits > 1 ? ` (${hitIndex + 1}/${hits} hit)` : '';
+        const summary = `${skill.name}${qteTag}${hitSuffix} gây tổng ${castStats.totalDealt} sát thương${castStats.anyCrit ? ' (BẠO KÍCH!)' : ''}${isLastHit && skill.rageGain > 0 ? ` • +${skill.rageGain} Nộ` : ''}${reactionSuffix}`;
         this.emitTicker(summary);
       },
       onFinish: () => {
@@ -1288,6 +1332,19 @@ export class CombatEngine {
     const enemyAnimState = getSkillAnimState(enemySkill);
     this.emitTicker(`${enemy.name} dùng "${enemySkill.name}"!`);
 
+    if (!this.isMeleeAttack(enemy, enemySkill)) {
+      this.emitProjectile({
+        fromX: enemy.x - 36,
+        fromY: enemy.y - 110,
+        toX: this.player.x,
+        toY: this.player.y - 84,
+        color: enemySkill.vfxColor || '#ff7b3b',
+        secondaryColor: '#fff4d1',
+        element: enemy.element || 'fire',
+        duration: 0.26,
+      });
+    }
+
     this.emitGroundDecal({
       x: enemy.x,
       y: enemy.y,
@@ -1306,6 +1363,32 @@ export class CombatEngine {
       sid,
       onHitFrame: () => {
         if (!this.isActiveSession(sid)) return;
+        const evBuff = getStatus(this.player, 'evasion_buff');
+        const dodgeChance = Math.min(
+          0.65,
+          (this.player.evasion || 0) + (evBuff ? evBuff.value : 0)
+        );
+        if (Math.random() < dodgeChance) {
+          this.emitFloatingText(
+            this.player.x,
+            this.player.y - 168,
+            'NÉ TRÁNH!',
+            '#67e8f9',
+            24,
+            { variant: 'good' }
+          );
+          this.emitTicker(`${this.player.name} nhanh nhẹn né tránh "${enemySkill.name}"!`);
+          if (enemy.isBoss && enemy.hp > 0) {
+            enemy.rage = clamp(
+              (enemy.rage || 0) + (enemy.ragePerTurn || 35),
+              0,
+              enemy.maxRage || COMBAT_CONSTANTS.maxRage
+            );
+          }
+          this.emitHudSync();
+          return;
+        }
+
         const result = this.calculateDamage(
           enemy,
           this.player,

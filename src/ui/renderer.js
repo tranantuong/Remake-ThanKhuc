@@ -7,11 +7,13 @@ const STATUS_BADGE_MAP = {
   freeze: { icon: '❄', label: 'Đóng Băng', color: '#78eaff', bg: 'rgba(30, 120, 175, 0.82)' },
   superconduct: { icon: '⚡', label: 'Siêu Dẫn', color: '#d7a8ff', bg: 'rgba(98, 45, 165, 0.82)' },
   burn: { icon: '🔥', label: 'Đốt', color: '#ff9652', bg: 'rgba(150, 48, 16, 0.82)' },
+  bleed: { icon: '🩸', label: 'Xuất Huyết', color: '#fb7185', bg: 'rgba(145, 22, 46, 0.85)' },
   poison: { icon: '☠', label: 'Độc', color: '#8dff5e', bg: 'rgba(34, 98, 32, 0.82)' },
   stun: { icon: '⚡', label: 'Choáng', color: '#ffeb3b', bg: 'rgba(130, 102, 16, 0.82)' },
   armor_break: { icon: '💔', label: 'Phá Giáp', color: '#ff8a80', bg: 'rgba(135, 34, 34, 0.82)' },
   shield: { icon: '🛡', label: 'Khiên', color: '#ffe082', bg: 'rgba(128, 96, 22, 0.82)' },
   crit_buff: { icon: '👁', label: 'Bạo', color: '#80ffbf', bg: 'rgba(20, 110, 74, 0.82)' },
+  evasion_buff: { icon: '💨', label: 'Ảnh Bộ', color: '#38bdf8', bg: 'rgba(14, 92, 138, 0.84)' },
 };
 
 function createAmbientParticles(count = 28) {
@@ -477,15 +479,19 @@ export class BattleRenderer {
 
     if (state.player) {
       drawShadowEllipse(state.player.x, state.player.y + 4, 62, 18, 0.62);
-      this.drawGroundRing(
-        ctx,
-        state.player.x,
-        state.player.y + 4,
-        66,
-        state.player.palette.accent,
-        time,
-        0.48
-      );
+      if (!state.player.isAttackingForeground) {
+        this.drawPlayerEquipmentAura(ctx, state.player, time);
+      } else {
+        this.drawGroundRing(
+          ctx,
+          state.player.x,
+          state.player.y + 4,
+          66,
+          state.player.palette.accent,
+          time,
+          0.35
+        );
+      }
     }
 
     if (Array.isArray(state.enemies)) {
@@ -567,24 +573,430 @@ export class BattleRenderer {
     }
   }
 
+  // Layer 1 (under feet): Weapon Enhancement & Rarity Magic Circle Aura
+  drawPlayerEquipmentAura(ctx, player, time) {
+    if (!player) return;
+    const x = player.x;
+    const y = player.y + 4;
+    const visual = player.weaponVisual;
+    const style = visual?.auraStyle || 'faint';
+    const rarity = visual?.rarity || {
+      color: player.palette?.accent || '#cbd5e1',
+      secondaryColor: '#94a3b8',
+    };
+
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(1, 0.3);
+
+    if (style === 'faint') {
+      ctx.strokeStyle = 'rgba(203, 213, 225, 0.28)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, 62, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
+
+    const pulse = 0.8 + 0.2 * Math.sin(time * 3.8);
+
+    if (style === 'bright_ring') {
+      const r = 74;
+      const glow = ctx.createRadialGradient(0, 0, r * 0.15, 0, 0, r * 1.4);
+      glow.addColorStop(0, rarity.color);
+      glow.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.globalAlpha = 0.28 * pulse;
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 1.4, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.globalAlpha = 0.8 * pulse;
+      ctx.strokeStyle = rarity.color;
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.rotate(time * 0.9);
+      ctx.strokeStyle = '#ffffff';
+      ctx.globalAlpha = 0.45 * pulse;
+      ctx.lineWidth = 1.8;
+      ctx.setLineDash([12, 10]);
+      ctx.beginPath();
+      ctx.arc(0, 0, r - 12, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
+
+    if (style === 'rotating_purple') {
+      const r = 86;
+      const glow = ctx.createRadialGradient(0, 0, r * 0.1, 0, 0, r * 1.5);
+      glow.addColorStop(0, '#e879f9');
+      glow.addColorStop(0.5, '#9333ea');
+      glow.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.globalAlpha = 0.36 * pulse;
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 1.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = 0.88;
+      ctx.rotate(time * 1.25);
+      ctx.strokeStyle = '#c084fc';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#f5d0fe';
+      ctx.lineWidth = 2.2;
+      ctx.setLineDash([14, 10]);
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.8, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Rotating arcane triangles
+      ctx.rotate(-time * 2.1);
+      ctx.strokeStyle = '#d8b4fe';
+      ctx.lineWidth = 2.4;
+      for (let tri = 0; tri < 2; tri += 1) {
+        ctx.beginPath();
+        for (let v = 0; v < 3; v += 1) {
+          const a = tri * (Math.PI / 3) + (v * Math.PI * 2) / 3;
+          const px = Math.cos(a) * r * 0.72;
+          const py = Math.sin(a) * r * 0.72;
+          if (v === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.stroke();
+      }
+      ctx.restore();
+      return;
+    }
+
+    // double_gold_crimson (+14 ~ +15 Legendary)
+    const r = 98;
+    const glow = ctx.createRadialGradient(0, 0, r * 0.08, 0, 0, r * 1.55);
+    glow.addColorStop(0, 'rgba(255, 245, 190, 0.75)');
+    glow.addColorStop(0.45, 'rgba(251, 146, 60, 0.45)');
+    glow.addColorStop(0.8, 'rgba(239, 68, 68, 0.25)');
+    glow.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.globalAlpha = 0.65 * pulse;
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 1.55, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.globalCompositeOperation = 'lighter';
+    // Outer crimson-orange ring
+    ctx.save();
+    ctx.rotate(-time * 1.15);
+    ctx.strokeStyle = '#ef4444';
+    ctx.globalAlpha = 0.85;
+    ctx.lineWidth = 4.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = '#fb923c';
+    ctx.lineWidth = 2.6;
+    ctx.setLineDash([16, 12]);
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.88, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    // Inner counter-rotating golden magic circle & hexagram
+    ctx.save();
+    ctx.rotate(time * 1.7);
+    ctx.strokeStyle = '#fbbf24';
+    ctx.globalAlpha = 0.96;
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.72, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#fffbeb';
+    ctx.lineWidth = 2.2;
+    for (let tri = 0; tri < 2; tri += 1) {
+      ctx.beginPath();
+      for (let v = 0; v < 3; v += 1) {
+        const a = tri * (Math.PI / 3) + (v * Math.PI * 2) / 3;
+        const px = Math.cos(a) * r * 0.68;
+        const py = Math.sin(a) * r * 0.68;
+        if (v === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.stroke();
+    }
+
+    // 8 radiant rune nodes
+    ctx.fillStyle = '#fde68a';
+    for (let n = 0; n < 8; n += 1) {
+      const a = (n * Math.PI * 2) / 8;
+      ctx.beginPath();
+      ctx.arc(Math.cos(a) * r * 0.86, Math.sin(a) * r * 0.86, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+    ctx.restore();
+  }
+
   drawPlayerWings(ctx, player, wingsPlayer, time) {
     if (!player) return;
     const motion = this.computeEntityMotion(player, time);
     const wingX = player.x + motion.offsetX;
     const wingY = player.y + motion.offsetY;
+    const wing = player.wing || null;
+    const wVis = wing?.visual || {
+      scale: 0.96,
+      glowColor: '#fbbf24',
+      glowBlur: 18,
+      spriteKey: 'angel_gold',
+      style: 'seraph',
+    };
 
-    const drewSpriteWing =
-      wingsPlayer &&
-      wingsPlayer.draw(ctx, wingX, wingY, {
-        scale: player.scale * 0.96,
-        scaleX: 1 + Math.sin(time * 2.6) * 0.035,
-        scaleY: 1 + Math.cos(time * 2.6) * 0.015,
-        alpha: 0.96,
-      });
+    const flapScaleX = 1 + Math.sin(time * 2.8) * 0.06;
+    const flapScaleY = 1 + Math.cos(time * 2.8) * 0.022;
+    const flapSkew = Math.sin(time * 2.8) * 0.045;
 
-    if (!drewSpriteWing) {
-      this.drawFallbackAngelWings(ctx, wingX - 10, wingY - 106 * player.scale, player.scale, player.palette, time);
+    // Check optional custom PNG for this specific wing tier first, then spriteKey (angel_gold for tier 5)
+    let customEntry = null;
+    if (this.assetLoader && wing?.id) {
+      const e = this.assetLoader.getWing(wing.id);
+      if (e && e.loaded && e.image) customEntry = e;
     }
+    const useSpriteKey =
+      Boolean(wVis.spriteKey) &&
+      wingsPlayer &&
+      wingsPlayer.hasLoadedImage('idle');
+
+    if (customEntry || useSpriteKey) {
+      ctx.save();
+      const centerX = wingX - 10 * player.scale;
+      const centerY = wingY - 128 * player.scale;
+
+      // Radiant halo behind Tier 5 sprite wings
+      const haloR = 135 * player.scale * (wVis.scale || 1);
+      const halo = ctx.createRadialGradient(centerX, centerY, haloR * 0.12, centerX, centerY, haloR);
+      halo.addColorStop(0, 'rgba(255, 248, 200, 0.5)');
+      halo.addColorStop(0.5, wVis.glowColor ? `${wVis.glowColor}55` : 'rgba(251, 191, 36, 0.28)');
+      halo.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(centerX, centerY, haloR, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.translate(wingX, wingY);
+      ctx.transform(flapScaleX, flapSkew * 0.25, flapSkew, flapScaleY, 0, 0);
+      ctx.shadowColor = wVis.glowColor || '#fbbf24';
+      ctx.shadowBlur = Math.min(28, wVis.glowBlur || 20);
+      if (customEntry) {
+        const img = customEntry.image;
+        const dw = 290 * player.scale * (wVis.scale || 1);
+        const dh = dw * ((img.naturalHeight || img.height) / Math.max(1, img.naturalWidth || img.width));
+        ctx.drawImage(img, -14 * player.scale - dw * 0.5, -132 * player.scale - dh * 0.5, dw, dh);
+      } else {
+        wingsPlayer.draw(ctx, 0, 0, {
+          scale: player.scale * (wVis.scale || 0.96),
+          alpha: 0.96,
+        });
+      }
+      ctx.restore();
+      return;
+    }
+
+    this.drawTieredVectorWings(
+      ctx,
+      wingX - 10 * player.scale,
+      wingY - 122 * player.scale,
+      player.scale * (wVis.scale || 0.9),
+      wing,
+      time
+    );
+  }
+
+  drawTieredVectorWings(ctx, x, y, scale, wing, time) {
+    const vis = wing?.visual || {
+      span: 118,
+      colorPrimary: '#f1f5f9',
+      colorSecondary: '#cbd5e1',
+      colorAccent: '#ffffff',
+      glowColor: '#cbd5e1',
+      glowBlur: 8,
+      featherLayers: 4,
+      style: 'simple',
+    };
+    const flap = Math.sin(time * 2.8) * 0.085;
+    const flapScaleX = 1 + Math.sin(time * 2.8) * 0.06;
+    const flapSkew = Math.sin(time * 2.8) * 0.04;
+    const span = vis.span || 120;
+    const layers = vis.featherLayers || 5;
+
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.transform(flapScaleX, 0, flapSkew, 1 + Math.cos(time * 2.8) * 0.02, 0, 0);
+    ctx.scale(scale, scale);
+
+    // Rear glow halo scaled by wing tier
+    if (vis.glowBlur >= 10) {
+      const hGrad = ctx.createRadialGradient(0, -10, 12, 0, -10, span * 0.95);
+      hGrad.addColorStop(0, `${vis.colorAccent}66`);
+      hGrad.addColorStop(0.45, `${vis.glowColor}38`);
+      hGrad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = hGrad;
+      ctx.beginPath();
+      ctx.arc(0, -10, span * 0.95, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Arcane/Seraph sacred shoulder ring on Tier 4–5
+    if (vis.style === 'arcane' || vis.style === 'seraph') {
+      ctx.save();
+      ctx.strokeStyle = vis.glowColor;
+      ctx.globalAlpha = 0.48 + 0.16 * Math.sin(time * 3.1);
+      ctx.lineWidth = vis.style === 'seraph' ? 3 : 2.2;
+      ctx.rotate(time * (vis.style === 'seraph' ? 0.55 : -0.45));
+      ctx.setLineDash([12, 10]);
+      ctx.beginPath();
+      ctx.arc(4, -22, 66, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    const drawWingSide = (dir) => {
+      ctx.save();
+      ctx.scale(dir, 1);
+      ctx.rotate(flap);
+      ctx.shadowColor = vis.glowColor;
+      ctx.shadowBlur = Math.min(26, vis.glowBlur || 8);
+
+      // Upper sweeping wing ridge
+      const grad = ctx.createLinearGradient(0, -45, span, 42);
+      grad.addColorStop(0, vis.colorAccent);
+      grad.addColorStop(0.45, vis.colorPrimary);
+      grad.addColorStop(1, vis.colorSecondary);
+
+      for (let i = 0; i < layers; i += 1) {
+        const frac = layers > 1 ? i / (layers - 1) : 0;
+        const len = span * (1.0 - frac * 0.46);
+        const angle = -0.68 + frac * 1.18;
+        const width = 22 - frac * 7;
+
+        ctx.save();
+        ctx.rotate(angle);
+        ctx.fillStyle = grad;
+        ctx.strokeStyle = vis.colorAccent;
+        ctx.globalAlpha = 0.94 - frac * 0.08;
+        ctx.lineWidth = vis.style === 'simple' ? 1.1 : 1.6;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        if (vis.style === 'crystal') {
+          ctx.lineTo(len * 0.58, -width);
+          ctx.lineTo(len, -width * 0.1);
+          ctx.lineTo(len * 0.62, width * 0.6);
+          ctx.lineTo(0, 7);
+        } else {
+          ctx.quadraticCurveTo(len * 0.55, -width, len, -width * 0.18);
+          ctx.quadraticCurveTo(len * 0.55, width * 0.72, 0, 8);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Secondary inner accent plume row for Tier 2+
+      if (layers >= 5) {
+        const innerCount = Math.min(4, layers - 2);
+        for (let j = 0; j < innerCount; j += 1) {
+          const f2 = j / Math.max(1, innerCount - 1);
+          const len2 = span * (0.58 - f2 * 0.22);
+          const ang2 = -0.45 + f2 * 0.72;
+          ctx.save();
+          ctx.rotate(ang2);
+          ctx.fillStyle = vis.colorAccent;
+          ctx.globalAlpha = 0.55;
+          ctx.beginPath();
+          ctx.moveTo(4, -2);
+          ctx.quadraticCurveTo(len2 * 0.5, -13, len2, 0);
+          ctx.quadraticCurveTo(len2 * 0.5, 11, 4, 6);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+
+      ctx.restore();
+    };
+
+    drawWingSide(-1);
+    drawWingSide(1);
+    ctx.restore();
+  }
+
+  // Layer 4 (foreground): Ambient energy particles & feathers orbiting the hero
+  drawPlayerEquipmentParticles(ctx, player, time) {
+    if (!player) return;
+    const wing = player.wing;
+    const wVis = player.weaponVisual;
+    const wingCount = wing?.tier >= 5 ? 10 : wing?.tier >= 4 ? 7 : wing?.tier >= 3 ? 5 : wing?.tier >= 2 ? 3 : 0;
+    const eqCount = wVis?.ambientParticleCount || 0;
+    const total = Math.min(18, Math.max(wingCount, eqCount));
+    if (total <= 0) return;
+
+    const pType = wing?.visual?.particleType || 'dust';
+    const primary = wVis?.rarity?.color || wing?.visual?.glowColor || '#fbbf24';
+    const secondary = wing?.visual?.colorAccent || wVis?.rarity?.secondaryColor || '#ffffff';
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < total; i += 1) {
+      const seed = i * 1.73;
+      const cycle = (time * (0.38 + (i % 4) * 0.08) + i / total) % 1;
+      const orbitAngle = time * (1.2 + (i % 3) * 0.35) + seed * 2.1;
+      const rx = 56 + (i % 4) * 18;
+      const px = player.x + Math.cos(orbitAngle) * rx;
+      const py = player.y - 26 - cycle * 195 + Math.sin(orbitAngle * 1.5) * 12;
+      const alpha = Math.sin(cycle * Math.PI) * (total >= 12 ? 0.92 : 0.72);
+      if (alpha <= 0.05) continue;
+
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.globalAlpha = alpha;
+
+      if (pType === 'gold_feather' || pType === 'rune_feather') {
+        ctx.rotate(Math.sin(time * 2.5 + seed) * 0.9 + 0.4);
+        ctx.fillStyle = i % 2 === 0 ? primary : secondary;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 7.5, 2.8, 0, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (pType === 'crystal') {
+        ctx.rotate(time * 2.2 + seed);
+        ctx.fillStyle = i % 2 === 0 ? primary : '#e0f2fe';
+        ctx.beginPath();
+        ctx.moveTo(0, -6);
+        ctx.lineTo(3.8, 0);
+        ctx.lineTo(0, 6);
+        ctx.lineTo(-3.8, 0);
+        ctx.closePath();
+        ctx.fill();
+      } else {
+        ctx.fillStyle = i % 2 === 0 ? primary : secondary;
+        ctx.beginPath();
+        ctx.arc(0, 0, 2.6 + (i % 3) * 1.1, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+    ctx.restore();
   }
 
   drawBossAura(ctx, boss, time) {
@@ -870,8 +1282,9 @@ export class BattleRenderer {
         }
       }
 
-      // Draw Player wings / Companion halo right behind foreground-dashing entities
+      // Draw Player equipment aura + wings right behind foreground-dashing entities
       if (entity.kind === 'player' && entity.isAttackingForeground) {
+        this.drawPlayerEquipmentAura(ctx, entity, time);
         this.drawPlayerWings(ctx, entity, state.wingsPlayer, time);
       } else if (entity.isCompanion && heroForeground) {
         const bobY = Math.sin(time * ((Math.PI * 2) / 1.5) + (entity.idlePhase || 0)) * 8;
@@ -888,6 +1301,9 @@ export class BattleRenderer {
       }
 
       const coords = this.drawSingleEntity(ctx, entity, state, time);
+      if (entity.kind === 'player' && entity.hp > 0) {
+        this.drawPlayerEquipmentParticles(ctx, entity, time);
+      }
       if (entity.hp > 0 || entity.isCompanion) {
         overheadQueue.push({ entity, coords });
       }
@@ -996,6 +1412,32 @@ export class BattleRenderer {
       ctx.restore();
     }
 
+    // Layer 3 enhancement glow around hero body (scales with weapon enhancement +0 -> +15)
+    if (entity.kind === 'player' && entity.weaponVisual && entity.weaponVisual.bodyGlowAlpha > 0) {
+      const wv = entity.weaponVisual;
+      const gColor = wv.rarity?.color || '#fbbf24';
+      const pulse = 0.82 + 0.18 * Math.sin(time * 4.2);
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = wv.bodyGlowAlpha * pulse * motion.alpha;
+      const bodyGrad = ctx.createRadialGradient(
+        drawX,
+        drawY - 118 * entity.scale,
+        14,
+        drawX,
+        drawY - 118 * entity.scale,
+        118 * entity.scale
+      );
+      bodyGrad.addColorStop(0, gColor);
+      bodyGrad.addColorStop(0.5, `${gColor}55`);
+      bodyGrad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = bodyGrad;
+      ctx.beginPath();
+      ctx.arc(drawX, drawY - 118 * entity.scale, 118 * entity.scale, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
     const drewSprite =
       entity.spritePlayer &&
       entity.spritePlayer.draw(ctx, drawX, drawY, {
@@ -1007,6 +1449,26 @@ export class BattleRenderer {
         rotation: motion.rotation,
         filter: entity.activeSpriteFilter || null,
       });
+
+    // Subtle additive rim pass on high-tier enhanced weapons (+11 ~ +15)
+    if (
+      drewSprite &&
+      entity.kind === 'player' &&
+      entity.weaponVisual &&
+      entity.weaponVisual.enhanceLevel >= 11
+    ) {
+      ctx.save();
+      entity.spritePlayer.draw(ctx, drawX, drawY, {
+        scale: entity.scale * 1.015,
+        scaleX: motion.scaleX,
+        scaleY: motion.scaleY,
+        flipX,
+        alpha: entity.weaponVisual.enhanceLevel >= 14 ? 0.24 : 0.14,
+        rotation: motion.rotation,
+        blend: 'lighter',
+      });
+      ctx.restore();
+    }
 
     if (!drewSprite) {
       ctx.save();
@@ -1172,6 +1634,57 @@ export class BattleRenderer {
       ctx.beginPath();
       ctx.arc(-19, -82, 7, 0, Math.PI * 2);
       ctx.fill();
+    } else if (archetype === 'dual_blade') {
+      // Agile leather & slate rogue coat
+      ctx.fillStyle = pal.secondary;
+      ctx.beginPath();
+      ctx.moveTo(-22, -124);
+      ctx.lineTo(22, -124);
+      ctx.lineTo(30, -30);
+      ctx.lineTo(-28, -30);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = pal.primary;
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
+
+      // Sash & gold buckle
+      ctx.fillStyle = '#5c2b2f';
+      ctx.fillRect(-14, -108, 28, 36);
+      ctx.fillStyle = pal.accent;
+      ctx.fillRect(-8, -76, 16, 7);
+
+      // Hooded head
+      ctx.fillStyle = '#f2d9c2';
+      ctx.beginPath();
+      ctx.arc(3, -145, 16, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = pal.cloak;
+      ctx.beginPath();
+      ctx.arc(-1, -148, 21, Math.PI * 0.68, Math.PI * 2.02);
+      ctx.lineTo(-26, -118);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = pal.glow;
+      ctx.fillRect(6, -149, 6, 3.5);
+
+      // Twin glowing curved daggers
+      for (const side of [-1, 1]) {
+        ctx.save();
+        ctx.translate(side * 24, -84);
+        ctx.rotate(side === 1 ? swing : -0.65 - swing * 0.45);
+        ctx.fillStyle = '#e0f2fe';
+        ctx.strokeStyle = pal.glow;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(-4, 0);
+        ctx.quadraticCurveTo(side * 12, -38, side * 4, -76);
+        ctx.quadraticCurveTo(-side * 8, -40, 4, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
     } else if (archetype === 'mage') {
       // Arcane robe
       const robeGrad = ctx.createLinearGradient(0, -126, 0, -6);

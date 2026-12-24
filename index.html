@@ -22,8 +22,63 @@
     <div id="game-stage">
       <canvas id="battle-canvas" width="1280" height="720"></canvas>
 
+      <!-- City Hub Screen (Wartune-style Main City) -->
+      <section id="city-hub-screen" aria-label="Thành Chính">
+        <div id="city-map-stage" class="city-map-stage city-hub-container">
+          <div id="city-map-backdrop" class="city-map-backdrop">
+            <img id="city-map-bg-img" class="city-map-bg-img hidden" alt="Bản đồ Thành Chính" draggable="false" />
+            <div class="city-sky-glow"></div>
+            <div class="city-distant-citadel"></div>
+            <div class="city-ground-plaza"></div>
+          </div>
+          <div id="city-map-layer" class="city-map-layer" aria-label="Bản đồ Thành Chính"></div>
+        </div>
+
+        <header class="city-top-bar">
+          <div class="city-hero-cluster">
+            <div id="city-hero-emblem" class="city-hero-emblem">⚔</div>
+            <div class="city-hero-meta">
+              <div class="city-hero-title-row">
+                <span id="city-hero-name" class="city-hero-name">Chiến Sĩ</span>
+                <span id="city-hero-level" class="prog-pill level">Lv.1</span>
+                <span class="city-power-pill">🔥 Lực Chiến: <strong id="city-hero-power">0</strong></span>
+              </div>
+              <div id="city-hero-sub" class="city-hero-sub">EXP 0/100 • Hỏa Linh Ignis • Cánh B1 • VK +0</div>
+            </div>
+          </div>
+
+          <div class="city-resources-cluster">
+            <div class="city-res-pill gold" title="Vàng">
+              <span>💰</span>
+              <strong id="city-gold-value">0</strong>
+            </div>
+            <div class="city-res-pill soul" title="Chiến Hồn (dùng nghiên cứu Học Viện)">
+              <span>💠</span>
+              <strong id="city-soul-value">0</strong>
+            </div>
+          </div>
+
+          <div class="city-top-actions">
+            <button id="btn-city-character" class="btn-mini-bronze" type="button">👤 Nhân vật / Đổi Class</button>
+            <button id="btn-city-upgrade" class="btn-mini-bronze" type="button">⚒ Cường Hóa</button>
+            <button id="btn-city-audio" class="btn-mini-bronze" type="button" title="Bật / Tắt âm thanh">🔊</button>
+          </div>
+        </header>
+
+        <div id="city-layout-toolbar" class="city-layout-toolbar hidden" role="toolbar" aria-label="Chỉnh sửa tọa độ công trình"></div>
+
+        <footer class="city-bottom-bar">
+          <div id="city-toast" class="city-toast">
+            Chào mừng trở lại Thành Chính! Bấm vào Tòa Thị Chính, Học Viện hoặc Nông Trại để quản lý.
+          </div>
+          <div id="city-academy-summary" class="city-academy-summary">
+            Buff Học Viện: Cường Lực +0% • Hộ Thể +0% • Sinh Mệnh +0% • Tất Sát +0% • Thông Thương +0%
+          </div>
+        </footer>
+      </section>
+
       <!-- Class Selection Screen -->
-      <section id="class-select-screen" aria-label="Chọn Hệ Nhân Vật">
+      <section id="class-select-screen" class="hidden" aria-label="Chọn Hệ Nhân Vật">
         <div class="select-backdrop"></div>
         <div class="select-content">
           <header class="select-header">
@@ -59,8 +114,24 @@
             <div id="companion-cards" class="companion-cards"></div>
           </div>
 
+          <div class="equip-quick-bar" aria-label="Chọn nhanh Cánh và Cường hóa vũ khí">
+            <div class="equip-quick-group">
+              <label for="select-wing-tier">🪽 Cánh:</label>
+              <select id="select-wing-tier" class="quick-select"></select>
+              <span id="select-wing-rarity" class="rarity-pill rarity-common">Thường</span>
+            </div>
+            <div class="equip-quick-group">
+              <label for="select-weapon-enhance">⚔ Vũ Khí:</label>
+              <select id="select-weapon-enhance" class="quick-select"></select>
+              <span id="select-weapon-rarity" class="rarity-pill rarity-common">Thường</span>
+            </div>
+          </div>
+
           <footer class="select-footer">
             <div class="select-footer-actions">
+              <button id="btn-back-to-city-select" class="btn-secondary-bronze footer-map-btn" type="button">
+                🏰 Về Thành Chính
+              </button>
               <button id="btn-open-stage-map-select" class="btn-secondary-bronze footer-map-btn" type="button">
                 🗺 Bản Đồ 5 Ải
               </button>
@@ -99,6 +170,7 @@
                   <div id="hero-rage-fill" class="bar-fill rage-fill" style="width: 30%"></div>
                   <span id="hero-rage-text" class="bar-text">NỘ 30 / 100</span>
                 </div>
+                <div id="hero-combat-stats" class="hero-combat-stats">⚔ 0 • 🛡 0 • ✦ 0%</div>
                 <div id="hero-statuses" class="status-chips"></div>
               </div>
             </div>
@@ -129,7 +201,9 @@
                 <span id="turn-counter" class="turn-badge">Lượt 1</span>
                 <span id="battle-state-badge" class="state-badge">SẴN SÀNG</span>
                 <span id="manifest-status-hud" class="manifest-mini">Asset: 0/12</span>
+                <button id="btn-return-city-hud" class="btn-mini-bronze" type="button" title="Quay về Thành Chính">🏰 Thành Chính</button>
                 <button id="btn-open-stage-map-hud" class="btn-mini-bronze" type="button" title="Mở Bản đồ 5 ải">🗺 Bản Đồ</button>
+                <button id="btn-open-upgrade-hud" class="btn-mini-bronze" type="button" title="Mở Lò Rèn & Test nhanh">⚒ Lò Rèn</button>
                 <button id="btn-toggle-audio" class="btn-mini-bronze" type="button" title="Bật / Tắt âm thanh">🔊</button>
                 <button id="btn-change-class" class="btn-mini-bronze" type="button">Đổi Class</button>
               </div>
@@ -257,6 +331,7 @@
           </div>
           <div class="result-actions">
             <button id="btn-result-next" class="btn-primary-gold small-btn" type="button">Ải tiếp theo</button>
+            <button id="btn-result-city" class="btn-secondary-bronze gold-outline" type="button">🏰 Về Thành Chính</button>
             <button id="btn-result-upgrade" class="btn-secondary-bronze gold-outline" type="button">⚒ Cửa hàng Cường hóa</button>
             <button id="btn-result-stage-map" class="btn-secondary-bronze" type="button">🗺 Về chọn ải</button>
             <button id="btn-result-retry" class="btn-secondary-bronze" type="button">Chơi lại</button>
@@ -265,22 +340,33 @@
         </div>
       </div>
 
-      <!-- 5-Stage Map Modal -->
+      <!-- Campaign Gate Modal (5-Stage Story + Trial Spire) -->
       <div id="stage-map-modal" class="result-modal hidden" role="dialog" aria-modal="true" aria-labelledby="stage-map-title">
-        <div class="panel-modal-card stage-map-card-shell">
+        <div class="panel-modal-card stage-map-card-shell campaign-gate-shell">
           <div class="panel-modal-header">
             <div>
-              <h2 id="stage-map-title" class="panel-modal-title">🗺 BẢN ĐỒ VƯỢT ẢI • 5 ẢI</h2>
-              <p class="panel-modal-sub">Thắng ải để mở khóa ải mới — đánh lại ải cũ để cày Vàng &amp; EXP</p>
+              <h2 id="stage-map-title" class="panel-modal-title">⚔ CỔNG CHINH CHIẾN</h2>
+              <p class="panel-modal-sub">Chọn Phó bản cốt truyện (5 ải) hoặc leo Tháp Thí Luyện kiếm Chiến Hồn</p>
             </div>
             <div class="panel-modal-header-right">
               <span id="stage-map-hero-pill" class="prog-pill level">Lv.1</span>
               <span id="stage-map-gold-pill" class="prog-pill gold">💰 0 Vàng</span>
+              <span id="stage-map-soul-pill" class="prog-pill soul">💠 0 Hồn</span>
               <button id="btn-stage-map-close" class="btn-modal-close" type="button" aria-label="Đóng">✕</button>
             </div>
           </div>
+          <div class="campaign-tabs" role="tablist" aria-label="Chế độ chinh chiến">
+            <button id="btn-campaign-tab-story" class="campaign-tab-btn active" type="button" role="tab" aria-selected="true">
+              🗺 Phó Bản Cốt Truyện (5 Ải)
+            </button>
+            <button id="btn-campaign-tab-spire" class="campaign-tab-btn" type="button" role="tab" aria-selected="false">
+              🗼 Tháp Thí Luyện (Tầng 1 → 50+)
+            </button>
+          </div>
           <div id="stage-map-grid" class="stage-map-grid"></div>
+          <div id="spire-panel" class="spire-panel hidden"></div>
           <div class="panel-modal-footer">
+            <button id="btn-stage-map-city" class="btn-secondary-bronze gold-outline" type="button">🏰 Về Thành Chính</button>
             <button id="btn-stage-map-upgrade" class="btn-primary-gold small-btn" type="button">⚒ Cửa hàng Cường hóa</button>
             <button id="btn-stage-map-change-class" class="btn-secondary-bronze" type="button">Đổi Class &amp; Anh Linh</button>
             <button id="btn-stage-map-reset" class="btn-danger-bronze" type="button">↺ Chơi lại từ đầu (Reset Save)</button>
@@ -302,6 +388,27 @@
               <button id="btn-upgrade-close" class="btn-modal-close" type="button" aria-label="Đóng">✕</button>
             </div>
           </div>
+          <div id="forge-quick-controls" class="forge-quick-controls" aria-label="Chọn nhanh Nhân vật, Anh Linh, Cánh và Cường hóa">
+            <div class="forge-quick-item">
+              <label for="forge-select-class">Class</label>
+              <select id="forge-select-class" class="quick-select"></select>
+            </div>
+            <div class="forge-quick-item">
+              <label for="forge-select-companion">Anh Linh</label>
+              <select id="forge-select-companion" class="quick-select"></select>
+            </div>
+            <div class="forge-quick-item">
+              <label for="forge-select-wing">Cánh (Bậc 1–5)</label>
+              <select id="forge-select-wing" class="quick-select"></select>
+            </div>
+            <div class="forge-quick-item">
+              <label for="forge-select-weapon-enhance">Cường hóa VK (+0 → +15)</label>
+              <div class="forge-enhance-row">
+                <select id="forge-select-weapon-enhance" class="quick-select"></select>
+                <span id="forge-weapon-rarity" class="rarity-pill rarity-common">Thường</span>
+              </div>
+            </div>
+          </div>
           <div id="upgrade-stats-strip" class="upgrade-stats-strip"></div>
           <div id="upgrade-cards-grid" class="upgrade-cards-grid"></div>
           <div class="panel-modal-footer between">
@@ -311,12 +418,17 @@
         </div>
       </div>
 
+      <!-- City Building Popup Modal -->
+      <div id="city-building-modal" class="result-modal hidden" role="dialog" aria-modal="true" aria-label="Quản lý công trình">
+        <div id="city-building-modal-content" class="panel-modal-card city-building-modal-shell"></div>
+      </div>
+
       <!-- Reset Save Confirmation Modal -->
       <div id="confirm-reset-modal" class="result-modal hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-reset-title">
         <div class="result-card confirm-reset-card">
           <div id="confirm-reset-title" class="confirm-reset-title">↺ CHƠI LẠI TỪ ĐẦU?</div>
           <p class="result-subtitle">
-            Toàn bộ tiến độ gồm <strong>Cấp độ, EXP, Vàng, Ải đã mở khóa</strong> và <strong>Cấp cường hóa</strong> sẽ bị xóa khỏi trình duyệt.
+            Toàn bộ tiến độ gồm <strong>Cấp độ, EXP, Vàng, Chiến Hồn, Ải cốt truyện, Tháp Thí Luyện, Thành Chính</strong> và <strong>Cấp cường hóa</strong> sẽ bị xóa khỏi trình duyệt.
           </p>
           <div class="result-actions">
             <button id="btn-reset-cancel" class="btn-secondary-bronze" type="button">Hủy bỏ</button>

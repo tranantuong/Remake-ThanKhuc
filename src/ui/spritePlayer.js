@@ -124,8 +124,19 @@ function normalizeClip(entry, animName, inheritFromIdle = null) {
 
   const fps = Number(meta.fps) > 0 ? Number(meta.fps) : base.fps;
   const loop = typeof meta.loop === 'boolean' ? meta.loop : base.loop;
-  const hitFrame =
-    meta.hitFrame !== undefined && meta.hitFrame !== null ? Number(meta.hitFrame) : base.hitFrame;
+  let hitFrames = [];
+  if (Array.isArray(meta.hitFrame)) {
+    const parsed = meta.hitFrame
+      .map((n) => Math.floor(Number(n)))
+      .filter((n) => Number.isFinite(n) && n >= 0);
+    hitFrames = Array.from(new Set(parsed)).sort((a, b) => a - b);
+  } else if (meta.hitFrame !== undefined && meta.hitFrame !== null) {
+    const n = Math.floor(Number(meta.hitFrame));
+    if (Number.isFinite(n) && n >= 0) hitFrames = [n];
+  } else if (Number.isFinite(Number(base.hitFrame)) && Number(base.hitFrame) >= 0) {
+    hitFrames = [Math.floor(Number(base.hitFrame))];
+  }
+  const hitFrame = hitFrames.length > 0 ? hitFrames[0] : -1;
   const holdLastFrame =
     typeof meta.holdLastFrame === 'boolean' ? meta.holdLastFrame : Boolean(base.holdLastFrame);
   const anchorX = Number.isFinite(Number(meta.anchorX)) ? Number(meta.anchorX) : base.anchorX;
@@ -182,6 +193,7 @@ function normalizeClip(entry, animName, inheritFromIdle = null) {
     fps,
     loop,
     hitFrame,
+    hitFrames,
     holdLastFrame,
     anchorX,
     anchorY,
@@ -209,6 +221,7 @@ export class SpritePlayer {
     this.finished = false;
     this.holdLastFrame = false;
     this.hitTriggered = false;
+    this.hitCursor = 0;
     this.onHitFrame = null;
     this.onComplete = null;
     this.returnTo = defaultAnim;
@@ -245,6 +258,7 @@ export class SpritePlayer {
     this.finished = false;
     this.holdLastFrame = false;
     this.hitTriggered = false;
+    this.hitCursor = 0;
     this.returnTo = defaultAnim;
   }
 
@@ -267,28 +281,46 @@ export class SpritePlayer {
       const virtualFrames = Math.max(1, fallbackCfg.frameCount || 4);
       const virtualFps = Math.max(1, clip.fps > 1 ? clip.fps : fallbackCfg.fps || 10);
       const duration = Math.max(0.28, virtualFrames / virtualFps);
-      const rawHit = clip.hitFrame >= 0 ? clip.hitFrame : fallbackCfg.hitFrame;
-      const effectiveHitFrame = rawHit >= 0 ? Math.min(rawHit, virtualFrames - 1) : -1;
+      const rawFrames =
+        Array.isArray(clip.hitFrames) && clip.hitFrames.length > 0
+          ? clip.hitFrames
+          : clip.hitFrame >= 0
+            ? [clip.hitFrame]
+            : fallbackCfg.hitFrame >= 0
+              ? [fallbackCfg.hitFrame]
+              : [];
+      const effectiveHitFrames = rawFrames.map((f) => Math.min(f, virtualFrames - 1));
+      const hitThresholds = effectiveHitFrames.map((f) => f / virtualFps);
       return {
         duration,
         virtualFps,
         virtualFrames,
-        effectiveHitFrame,
-        hitThreshold: effectiveHitFrame >= 0 ? effectiveHitFrame / virtualFps : -1,
+        effectiveHitFrame: effectiveHitFrames.length > 0 ? effectiveHitFrames[0] : -1,
+        hitThreshold: hitThresholds.length > 0 ? hitThresholds[0] : -1,
+        effectiveHitFrames,
+        hitThresholds,
       };
     }
 
     const virtualFrames = Math.max(1, clip.frameCount);
     const virtualFps = Math.max(1, clip.fps);
     const duration = virtualFrames / virtualFps;
-    const effectiveHitFrame =
-      clip.hitFrame >= 0 ? Math.min(clip.hitFrame, virtualFrames - 1) : -1;
+    const rawFrames =
+      Array.isArray(clip.hitFrames) && clip.hitFrames.length > 0
+        ? clip.hitFrames
+        : clip.hitFrame >= 0
+          ? [clip.hitFrame]
+          : [];
+    const effectiveHitFrames = rawFrames.map((f) => Math.min(f, virtualFrames - 1));
+    const hitThresholds = effectiveHitFrames.map((f) => f / virtualFps);
     return {
       duration,
       virtualFps,
       virtualFrames,
-      effectiveHitFrame,
-      hitThreshold: effectiveHitFrame >= 0 ? effectiveHitFrame / virtualFps : -1,
+      effectiveHitFrame: effectiveHitFrames.length > 0 ? effectiveHitFrames[0] : -1,
+      hitThreshold: hitThresholds.length > 0 ? hitThresholds[0] : -1,
+      effectiveHitFrames,
+      hitThresholds,
     };
   }
 
@@ -329,6 +361,7 @@ export class SpritePlayer {
     this.finished = false;
     this.holdLastFrame = shouldHold;
     this.hitTriggered = false;
+    this.hitCursor = 0;
     this.onHitFrame = typeof onHitFrame === 'function' ? onHitFrame : null;
     this.onComplete = typeof onComplete === 'function' ? onComplete : null;
 
@@ -350,17 +383,26 @@ export class SpritePlayer {
     const info = this.getTimelineInfo(clip);
     const virtualFrameIndex = Math.floor(this.elapsed * info.virtualFps);
 
-    // Trigger onHitFrame strictly once at the exact declared hitFrame
-    if (info.effectiveHitFrame >= 0 && !this.hitTriggered) {
-      if (
-        virtualFrameIndex >= info.effectiveHitFrame ||
-        this.elapsed >= info.hitThreshold ||
-        (!clip.loop && this.elapsed >= info.duration)
-      ) {
-        this.hitTriggered = true;
-        const hitCb = this.onHitFrame;
-        this.onHitFrame = null;
-        if (hitCb) hitCb();
+    // Trigger onHitFrame for every hitFrame entry in order (supports single number or array like [3, 5])
+    const hitFrames = info.effectiveHitFrames || [];
+    const totalHits = hitFrames.length;
+    if (totalHits > 0 && this.onHitFrame && this.hitCursor < totalHits) {
+      const clipFinishing = !clip.loop && this.elapsed >= info.duration;
+      while (this.hitCursor < totalHits && this.onHitFrame) {
+        const targetFrame = hitFrames[this.hitCursor];
+        const threshold = info.hitThresholds[this.hitCursor];
+        if (virtualFrameIndex >= targetFrame || this.elapsed >= threshold || clipFinishing) {
+          const hitIndex = this.hitCursor;
+          this.hitCursor += 1;
+          this.hitTriggered = this.hitCursor >= totalHits;
+          const hitCb = this.onHitFrame;
+          if (this.hitCursor >= totalHits) {
+            this.onHitFrame = null;
+          }
+          hitCb(hitIndex, totalHits, targetFrame);
+        } else {
+          break;
+        }
       }
     }
 
