@@ -488,4 +488,115 @@ export class SoundEngine {
       });
     });
   }
+
+  playGachaSummon(highestRarity = 3) {
+    if (!this.canPlay()) return;
+    this.playNoise({
+      duration: 0.42,
+      gain: 0.18,
+      filterType: 'bandpass',
+      startFreq: 900,
+      endFreq: highestRarity === 5 ? 3800 : 2400,
+      q: 1.8,
+    });
+    const baseNotes =
+      highestRarity === 5
+        ? [523.25, 659.25, 783.99, 1046.5, 1318.5]
+        : highestRarity === 4
+          ? [440, 554.37, 659.25, 880]
+          : [392, 523.25, 659.25];
+    baseNotes.forEach((freq, idx) => {
+      this.playTone({
+        type: idx % 2 === 0 ? 'triangle' : 'sine',
+        freq,
+        endFreq: freq * 1.03,
+        duration: highestRarity === 5 ? 0.52 : 0.34,
+        delay: idx * 0.055,
+        gain: highestRarity === 5 ? 0.2 : 0.15,
+      });
+    });
+  }
+
+  playGachaCardFlip(rarity = 3) {
+    if (!this.canPlay()) return;
+    this.playTone({ type: 'triangle', freq: 720, endFreq: 1180, duration: 0.06, gain: 0.12 });
+    if (rarity === 5) {
+      [783.99, 1046.5, 1318.5, 1567.98].forEach((freq, idx) => {
+        this.playTone({
+          type: idx === 3 ? 'triangle' : 'sine',
+          freq,
+          duration: 0.42,
+          delay: 0.03 + idx * 0.045,
+          gain: 0.2 - idx * 0.02,
+        });
+      });
+    } else if (rarity === 4) {
+      [587.33, 880, 1174.66].forEach((freq, idx) => {
+        this.playTone({
+          type: 'sine',
+          freq,
+          duration: 0.28,
+          delay: 0.02 + idx * 0.04,
+          gain: 0.15,
+        });
+      });
+    } else {
+      this.playTone({ type: 'sine', freq: 659.25, duration: 0.16, delay: 0.02, gain: 0.1 });
+    }
+  }
+
+  playParryStart() {
+    if (!this.canPlay()) return;
+    this.playTone({ type: 'triangle', freq: 880, endFreq: 1174.66, duration: 0.08, gain: 0.16 });
+  }
+
+  playParryPerfect() {
+    if (!this.canPlay()) return;
+    this.playTone({ type: 'triangle', freq: 1480, endFreq: 2093, duration: 0.16, gain: 0.28 });
+    this.playTone({ type: 'sine', freq: 1975, duration: 0.34, delay: 0.02, gain: 0.22 });
+    this.playNoise({
+      duration: 0.09,
+      gain: 0.28,
+      filterType: 'highpass',
+      startFreq: 2800,
+      endFreq: 1400,
+    });
+  }
+
+  playParryGood() {
+    if (!this.canPlay()) return;
+    this.playTone({ type: 'triangle', freq: 320, endFreq: 160, duration: 0.12, gain: 0.24 });
+    this.playNoise({
+      duration: 0.08,
+      gain: 0.18,
+      filterType: 'lowpass',
+      startFreq: 1200,
+      endFreq: 380,
+    });
+  }
+
+  playArmorBreak() {
+    if (!this.canPlay()) return;
+    this.playTone({ type: 'sine', freq: 145, endFreq: 32, duration: 0.38, gain: 0.44 });
+    this.playNoise({
+      duration: 0.28,
+      gain: 0.4,
+      filterType: 'bandpass',
+      startFreq: 2400,
+      endFreq: 420,
+      q: 0.9,
+    });
+    [987.77, 1318.5, 1760].forEach((freq, idx) => {
+      this.playTone({
+        type: 'sawtooth',
+        freq,
+        endFreq: freq * 0.62,
+        duration: 0.22,
+        delay: idx * 0.025,
+        gain: 0.12,
+        filterType: 'highpass',
+        filterFreq: 800,
+      });
+    });
+  }
 }

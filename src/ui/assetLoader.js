@@ -1,3 +1,6 @@
+import { SPIRIT_LIST } from '../data/spirits.js';
+import { getSpiritSpriteEntry, preloadSpiritSprites } from '../utils/spiritSlicer.js';
+
 const EMPTY_ASSET_ENTRY = Object.freeze({
   loaded: false,
   isFallback: true,
@@ -125,14 +128,26 @@ export class AssetLoader {
     queueAnimCategory(this.manifest.companions, this.companions);
     queueAnimCategory(this.manifest.troops, this.troops);
 
-    const results = await Promise.all(tasks);
-    const loadedCount = results.filter((entry) => entry.loaded).length;
-    const totalCount = results.length;
+    const spiritTask = preloadSpiritSprites(this.manifest.spiritSheets);
+    const [results, spiritSummary] = await Promise.all([
+      Promise.all(tasks),
+      spiritTask,
+    ]);
+
+    for (const spirit of SPIRIT_LIST) {
+      this.companions.set(spirit.id, {
+        idle: getSpiritSpriteEntry(spirit.id),
+      });
+    }
+
+    const loadedCount =
+      results.filter((entry) => entry.loaded).length + (spiritSummary?.loaded || 0);
+    const totalCount = results.length + (spiritSummary?.total || 0);
 
     this.summary = {
       total: totalCount,
       loaded: loadedCount,
-      fallback: totalCount - loadedCount,
+      fallback: Math.max(0, totalCount - loadedCount),
       manifestLoaded: this.manifestLoaded,
     };
 

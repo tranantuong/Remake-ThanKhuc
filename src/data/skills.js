@@ -9,6 +9,72 @@ export const COMBAT_CONSTANTS = {
   hitFrameHitstopMs: 70,
 };
 
+export const DEFENSE_QTE_CONFIG = {
+  durationNormal: 0.85,
+  durationBoss: 0.78,
+  armDelaySec: 0.05,
+  resolveHoldMs: 180,
+  zones: {
+    goodStart: 0.46,
+    goodEnd: 0.88,
+    perfectStart: 0.62,
+    perfectEnd: 0.78,
+  },
+  grades: {
+    PERFECT: {
+      grade: 'PERFECT',
+      label: 'PARRY!',
+      damageMultiplier: 0.2,
+      rageGain: 15,
+      counterMultiplier: 0.6,
+      counterBreakDamage: 38,
+      color: '#ffe066',
+      hitstopMs: 75,
+      shakeMagnitude: 10,
+    },
+    GOOD: {
+      grade: 'GOOD',
+      label: 'CHẮN ĐÒN!',
+      damageMultiplier: 0.6,
+      rageGain: 5,
+      counterMultiplier: 0,
+      counterBreakDamage: 0,
+      color: '#69f0ae',
+      hitstopMs: 30,
+      shakeMagnitude: 5,
+    },
+    MISS: {
+      grade: 'MISS',
+      label: 'TRƯỢT',
+      damageMultiplier: 1.0,
+      rageGain: 0,
+      counterMultiplier: 0,
+      counterBreakDamage: 0,
+      color: '#ff8a80',
+      hitstopMs: 0,
+      shakeMagnitude: 0,
+    },
+  },
+};
+
+export const BREAK_CONFIG = {
+  bossMaxBreak: 100,
+  eliteMaxBreak: 60,
+  brokenDamageMultiplier: 1.5,
+  brokenStunTurns: 1,
+  breakDamage: {
+    basic: 15,
+    skill: 30,
+    ultimate: 45,
+    qtePerfectBonus: 10,
+    companionAssist: 14,
+    companionUltimate: 40,
+    troopBasic: 10,
+    troopSkill: 16,
+    parryCounter: 38,
+  },
+};
+
 export const QTE_CONFIG = {
   durationBySlot: {
     2: 1.12,

@@ -57,10 +57,14 @@
               <span>💠</span>
               <strong id="city-soul-value">0</strong>
             </div>
+            <div class="city-res-pill starstone" title="Tinh Thạch (dùng triệu hồi tại Đài Tinh Chiêm)">
+              <span>💎</span>
+              <strong id="city-starstone-value">0</strong>
+            </div>
           </div>
 
           <div class="city-top-actions">
-            <button id="btn-city-character" class="btn-mini-bronze" type="button">👤 Nhân vật / Đổi Class</button>
+            <button id="btn-city-character" class="btn-mini-bronze" type="button">👤 Nhân Vật &amp; Anh Linh</button>
             <button id="btn-city-upgrade" class="btn-mini-bronze" type="button">⚒ Cường Hóa</button>
             <button id="btn-city-audio" class="btn-mini-bronze" type="button" title="Bật / Tắt âm thanh">🔊</button>
           </div>
@@ -78,18 +82,57 @@
         </footer>
       </section>
 
-      <!-- Class Selection Screen -->
-      <section id="class-select-screen" class="hidden" aria-label="Chọn Hệ Nhân Vật">
+      <!-- Character Creation Screen (First-time / New Character — Locks Class) -->
+      <section id="char-create-screen" class="hidden" aria-label="Tạo Nhân Vật Mới">
+        <div class="char-create-backdrop"></div>
+        <div class="char-create-content">
+          <header class="select-header">
+            <div class="crest-line">
+              <span class="ornament"></span>
+              <span class="crest-kicker">KHỞI TẠO ANH HÙNG • CHỌN CLASS CỐ ĐỊNH</span>
+              <span class="ornament"></span>
+            </div>
+            <h1 class="game-title char-create-title">THẦN KHÚC REMAKE</h1>
+            <p class="game-subtitle">Chọn 1 trong 4 hệ nhân vật và đặt tên để bắt đầu hành trình — Class sẽ được <strong>khóa cố định</strong> cho file save này</p>
+          </header>
+
+          <div class="char-create-name-bar">
+            <label for="char-create-name-input" class="char-name-label">✦ Tên Nhân Vật:</label>
+            <input
+              id="char-create-name-input"
+              class="char-name-input"
+              type="text"
+              maxlength="20"
+              placeholder="Nhập tên anh hùng..."
+              autocomplete="off"
+            />
+            <button id="btn-char-random-name" class="btn-mini-bronze" type="button">🎲 Ngẫu nhiên</button>
+            <span class="char-gift-pill">🎁 Khởi đầu: <strong>💎 1.200 Tinh Thạch</strong> + <strong>1 Anh Linh 4★</strong></span>
+          </div>
+
+          <div id="char-create-cards" class="char-create-cards"></div>
+
+          <footer class="char-create-footer">
+            <span class="char-lock-note">🔒 Lưu ý: Sau khi xác nhận, bạn không thể đổi Class tự do (chỉ đổi khi Tạo Nhân Vật Mới).</span>
+            <button id="btn-char-create-confirm" class="btn-primary-gold" type="button">
+              ⚔ XÁC NHẬN TẠO NHÂN VẬT
+            </button>
+          </footer>
+        </div>
+      </section>
+
+      <!-- Character & Companion Screen (Locked Class) -->
+      <section id="class-select-screen" class="hidden" aria-label="Nhân Vật &amp; Anh Linh">
         <div class="select-backdrop"></div>
         <div class="select-content">
           <header class="select-header">
             <div class="crest-line">
               <span class="ornament"></span>
-              <span class="crest-kicker">WEBGAME CỔ ĐIỂN 2.5D • TURN-BASED QTE RPG</span>
+              <span class="crest-kicker">NHÂN VẬT &amp; ANH LINH • CLASS CỐ ĐỊNH</span>
               <span class="ornament"></span>
             </div>
             <h1 class="game-title">THẦN KHÚC REMAKE</h1>
-            <p class="game-subtitle">Chọn anh hùng &amp; Anh Linh, cường hóa trang bị và chinh phục 5 ải Ma Vương</p>
+            <p class="game-subtitle">Trang bị Anh Linh đã sở hữu, cường hóa trang bị và chinh phục 5 ải Ma Vương</p>
           </header>
 
           <div class="select-progress-bar" aria-label="Tiến độ hiện tại">
@@ -97,20 +140,29 @@
               <span id="select-hero-level" class="prog-pill level">Lv.1</span>
               <span id="select-exp-text" class="prog-pill exp">EXP 0 / 100</span>
               <span id="select-gold-text" class="prog-pill gold">💰 0 Vàng</span>
+              <span id="select-starstone-text" class="prog-pill starstone">💎 0 Tinh Thạch</span>
               <span id="select-stage-progress" class="prog-pill stage">Ải mở: 1 / 5</span>
             </div>
             <div class="select-prog-actions">
+              <button id="btn-open-astrology-select" class="btn-mini-bronze astro-btn" type="button">✨ Đài Tinh Chiêm</button>
               <button id="btn-open-upgrade-select" class="btn-mini-bronze" type="button">⚒ Cường Hóa</button>
-              <button id="btn-reset-save-select" class="btn-mini-bronze danger" type="button">↺ Reset Save</button>
+              <button id="btn-reset-save-select" class="btn-mini-bronze danger" type="button">↺ Tạo Nhân Vật Mới</button>
             </div>
+          </div>
+
+          <div id="class-lock-banner" class="class-lock-banner">
+            🔒 Hệ nhân vật đã khóa cố định cho file save hiện tại
           </div>
 
           <div id="class-cards" class="class-cards"></div>
 
           <div class="companion-select-section" aria-label="Chọn Anh Linh đồng hành">
             <div class="companion-select-header">
-              <span class="companion-select-title">ANH LINH ĐỒNG HÀNH</span>
-              <span class="companion-select-hint">Tự động hỗ trợ áp Ấn Nguyên Tố • Đủ 100 Nộ bấm Q tung Tuyệt Kỹ diện rộng</span>
+              <span class="companion-select-title">ANH LINH ĐÃ SỞ HỮU (1 Ô RA TRẬN)</span>
+              <div class="companion-header-right">
+                <span class="companion-select-hint">Chỉ hiển thị Anh Linh đã sở hữu • Đủ 100 Nộ bấm Q tung Tuyệt Kỹ</span>
+                <button id="btn-comp-summon-shortcut" class="btn-mini-bronze astro-btn" type="button">✨ Triệu Hồi Thêm</button>
+              </div>
             </div>
             <div id="companion-cards" class="companion-cards"></div>
           </div>
@@ -183,7 +235,6 @@
                   <span id="companion-name" class="unit-name small">Hỏa Linh Ignis</span>
                   <div class="comp-meta-actions">
                     <span id="companion-element" class="element-badge">Hỏa</span>
-                    <button id="btn-switch-companion" class="btn-switch-comp" type="button" title="Đổi nhanh Anh Linh">⇄ Đổi</button>
                   </div>
                 </div>
                 <div class="bar-track comp-rage-track">
@@ -205,8 +256,9 @@
                 <button id="btn-return-city-hud" class="btn-mini-bronze" type="button" title="Quay về Thành Chính">🏰 Thành Chính</button>
                 <button id="btn-open-stage-map-hud" class="btn-mini-bronze" type="button" title="Mở Bản đồ 5 ải">🗺 Bản Đồ</button>
                 <button id="btn-open-upgrade-hud" class="btn-mini-bronze" type="button" title="Mở Lò Rèn & Test nhanh">⚒ Lò Rèn</button>
+                <button id="btn-toggle-defense-qte" class="btn-mini-bronze parry-toggle active" type="button" title="Bật / Tắt tự bỏ qua QTE phòng thủ (Parry)">🛡 Parry: BẬT</button>
                 <button id="btn-toggle-audio" class="btn-mini-bronze" type="button" title="Bật / Tắt âm thanh">🔊</button>
-                <button id="btn-change-class" class="btn-mini-bronze" type="button">Đổi Class</button>
+                <button id="btn-change-class" class="btn-mini-bronze" type="button">👤 Nhân Vật</button>
               </div>
             </div>
           </div>
@@ -222,6 +274,12 @@
                 <div class="bar-track hp-track">
                   <div id="target-hp-fill" class="bar-fill hp-fill" style="width: 100%"></div>
                   <span id="target-hp-text" class="bar-text">520 / 520</span>
+                </div>
+                <div id="target-break-wrap" class="target-break-wrap hidden">
+                  <div class="bar-track break-track">
+                    <div id="target-break-fill" class="bar-fill break-fill" style="width: 100%"></div>
+                    <span id="target-break-text" class="bar-text small">GIÁP 100 / 100</span>
+                  </div>
                 </div>
                 <div id="target-boss-rage-wrap" class="boss-rage-wrap hidden">
                   <div class="bar-track boss-rage-track">
@@ -251,6 +309,15 @@
             <div id="qte-marker" class="qte-marker"></div>
           </div>
           <div id="qte-feedback" class="qte-feedback" aria-live="polite"></div>
+        </div>
+
+        <!-- Defense Parry QTE Shrinking Ring Overlay -->
+        <div id="parry-ring-overlay" class="parry-ring-overlay hidden" aria-hidden="true">
+          <div class="parry-ring-target"></div>
+          <div id="parry-ring-outer" class="parry-ring-outer"></div>
+          <div class="parry-ring-core">🛡</div>
+          <div id="parry-ring-label" class="parry-ring-label">ĐỠ ĐÒN — [SPACE / CLICK]</div>
+          <div id="parry-ring-feedback" class="parry-ring-feedback" aria-live="polite"></div>
         </div>
 
         <!-- Combat Log Ticker -->
@@ -336,7 +403,7 @@
             <button id="btn-result-upgrade" class="btn-secondary-bronze gold-outline" type="button">⚒ Cửa hàng Cường hóa</button>
             <button id="btn-result-stage-map" class="btn-secondary-bronze" type="button">🗺 Về chọn ải</button>
             <button id="btn-result-retry" class="btn-secondary-bronze" type="button">Chơi lại</button>
-            <button id="btn-result-change-class" class="btn-secondary-bronze" type="button">Đổi Class</button>
+            <button id="btn-result-change-class" class="btn-secondary-bronze" type="button">👤 Nhân Vật &amp; Anh Linh</button>
           </div>
         </div>
       </div>
@@ -369,8 +436,8 @@
           <div class="panel-modal-footer">
             <button id="btn-stage-map-city" class="btn-secondary-bronze gold-outline" type="button">🏰 Về Thành Chính</button>
             <button id="btn-stage-map-upgrade" class="btn-primary-gold small-btn" type="button">⚒ Cửa hàng Cường hóa</button>
-            <button id="btn-stage-map-change-class" class="btn-secondary-bronze" type="button">Đổi Class &amp; Anh Linh</button>
-            <button id="btn-stage-map-reset" class="btn-danger-bronze" type="button">↺ Chơi lại từ đầu (Reset Save)</button>
+            <button id="btn-stage-map-change-class" class="btn-secondary-bronze" type="button">👤 Nhân Vật &amp; Anh Linh</button>
+            <button id="btn-stage-map-reset" class="btn-danger-bronze" type="button">↺ Tạo Nhân Vật Mới</button>
           </div>
         </div>
       </div>
@@ -424,16 +491,21 @@
         <div id="city-building-modal-content" class="panel-modal-card city-building-modal-shell"></div>
       </div>
 
+      <!-- Astrology Gacha Modal (Đài Tinh Chiêm) -->
+      <div id="astrology-modal" class="result-modal hidden" role="dialog" aria-modal="true" aria-label="Đài Tinh Chiêm">
+        <div id="astrology-modal-content" class="panel-modal-card astrology-modal-shell"></div>
+      </div>
+
       <!-- Reset Save Confirmation Modal -->
       <div id="confirm-reset-modal" class="result-modal hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-reset-title">
         <div class="result-card confirm-reset-card">
-          <div id="confirm-reset-title" class="confirm-reset-title">↺ CHƠI LẠI TỪ ĐẦU?</div>
+          <div id="confirm-reset-title" class="confirm-reset-title">↺ TẠO NHÂN VẬT MỚI?</div>
           <p class="result-subtitle">
-            Toàn bộ tiến độ gồm <strong>Cấp độ, EXP, Vàng, Chiến Hồn, Ải cốt truyện, Tháp Thí Luyện, Thành Chính</strong> và <strong>Cấp cường hóa</strong> sẽ bị xóa khỏi trình duyệt.
+            Toàn bộ tiến độ gồm <strong>Cấp độ, EXP, Vàng, Chiến Hồn, Tinh Thạch, Anh Linh &amp; Đột Phá, Pity, Ải cốt truyện, Tháp Thí Luyện, Thành Chính</strong> và <strong>Cấp cường hóa</strong> sẽ bị xóa để quay về màn hình Tạo Nhân Vật.
           </p>
           <div class="result-actions">
             <button id="btn-reset-cancel" class="btn-secondary-bronze" type="button">Hủy bỏ</button>
-            <button id="btn-reset-confirm" class="btn-danger-bronze solid" type="button">Xác nhận Reset Save</button>
+            <button id="btn-reset-confirm" class="btn-danger-bronze solid" type="button">Xác nhận Tạo Mới</button>
           </div>
         </div>
       </div>

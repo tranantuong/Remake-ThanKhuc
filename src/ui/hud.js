@@ -1,5 +1,10 @@
 import { CLASS_LIST } from '../data/classes.js';
-import { COMPANION_LIST, ELEMENT_META } from '../data/companions.js';
+import {
+  getOwnedSpiritIds,
+  getSpiritBreakthrough,
+  getSpiritById,
+} from '../data/spirits.js';
+import { getSpiritDataUrl } from '../utils/spiritSlicer.js';
 import { MAX_WEAPON_ENHANCE, getRarityByEnhance, getRarityById } from '../data/items.js';
 import {
   PROGRESSION_CONFIG,
@@ -40,9 +45,14 @@ const STATUS_ICONS = {
   evasion_buff: '💨',
   freeze: '❄',
   superconduct: '⚡',
-  mark_fire: '🔥',
-  mark_ice: '❄',
-  mark_lightning: '⚡',
+  taunt: '🛡',
+  def_buff: '🔰',
+  slow: '❄️',
+  atk_down: '⬇',
+  atk_buff: '⚔',
+  regen: '💚',
+  hp_shield: '🛡',
+  broken: '💥',
 };
 
 export class BattleHud {
@@ -119,7 +129,8 @@ export class BattleHud {
 
     const hpPct = Math.max(0, Math.min(100, (player.hp / player.maxHp) * 100));
     document.getElementById('hero-hp-fill').style.width = `${hpPct}%`;
-    document.getElementById('hero-hp-text').textContent = `${player.hp} / ${player.maxHp}`;
+    const shieldSuffix = (player.shieldHp || 0) > 0 ? ` (+${player.shieldHp}🛡)` : '';
+    document.getElementById('hero-hp-text').textContent = `${player.hp} / ${player.maxHp}${shieldSuffix}`;
 
     const ragePct = Math.max(0, Math.min(100, (player.rage / player.maxRage) * 100));
     document.getElementById('hero-rage-fill').style.width = `${ragePct}%`;
@@ -141,14 +152,32 @@ export class BattleHud {
     const emblemEl = document.getElementById('companion-emblem');
     const compIcon =
       companion.icon ||
-      (companion.element === 'fire' ? '🔥' : companion.element === 'ice' ? '❄' : '⚡');
+      (companion.element === 'fire'
+        ? '🔥'
+        : companion.element === 'water'
+          ? '🌊'
+          : companion.element === 'ice'
+            ? '❄️'
+            : companion.element === 'wind'
+              ? '🌪️'
+              : companion.element === 'wood'
+                ? '🌿'
+                : companion.element === 'earth'
+                  ? '🪨'
+                  : '⚡');
     if (emblemEl) {
-      emblemEl.textContent = compIcon;
+      const spriteDataUrl = getSpiritDataUrl(companion.id);
+      if (spriteDataUrl) {
+        emblemEl.innerHTML = `<img class="companion-emblem-img" src="${spriteDataUrl}" alt="${companion.name}" draggable="false" />`;
+      } else {
+        emblemEl.textContent = compIcon;
+      }
       emblemEl.style.borderColor = companion.palette?.accent || '#ffe08a';
       emblemEl.style.background = `radial-gradient(circle, ${companion.palette?.primary || '#4a3518'}55 0%, #16101e 100%)`;
     }
 
-    document.getElementById('companion-name').textContent = companion.name;
+    const btSuffix = companion.breakthrough > 0 ? ` (+${companion.breakthrough})` : '';
+    document.getElementById('companion-name').textContent = `${companion.name}${btSuffix}`;
     const elemBadge = document.getElementById('companion-element');
     elemBadge.textContent = companion.elementLabel;
     elemBadge.className = `element-badge element-${companion.element}`;
@@ -163,7 +192,15 @@ export class BattleHud {
     document.getElementById('comp-skill-name').textContent = `${companion.elementLabel} Linh`;
 
     const compBtn = document.getElementById('btn-companion-skill');
-    compBtn.classList.remove('element-fire', 'element-ice', 'element-lightning');
+    compBtn.classList.remove(
+      'element-fire',
+      'element-water',
+      'element-ice',
+      'element-lightning',
+      'element-wind',
+      'element-wood',
+      'element-earth'
+    );
     compBtn.classList.add(`element-${companion.element}`);
     if (companion.ultimateSkill) {
       compBtn.title = `${companion.ultimateSkill.name} (Q) — ${companion.ultimateSkill.description}`;
@@ -179,16 +216,14 @@ export class BattleHud {
     compBtn.classList.toggle('ready-pulse', ready);
     compBtn.classList.toggle('insufficient-rage', companion.rage < companion.maxRage);
     compBtn.disabled = !ready;
-
-    const switchBtn = document.getElementById('btn-switch-companion');
-    if (switchBtn) {
-      switchBtn.disabled = !canInput;
-    }
   }
 
   updateTarget(enemy, aliveCount, totalCount) {
     document.getElementById('enemy-count').textContent = `Quái: ${aliveCount}/${totalCount}`;
     const statusesEl = document.getElementById('target-statuses');
+    const breakWrap = document.getElementById('target-break-wrap');
+    const breakFill = document.getElementById('target-break-fill');
+    const breakText = document.getElementById('target-break-text');
     const bossWrap = document.getElementById('target-boss-rage-wrap');
     const bossFill = document.getElementById('target-boss-rage-fill');
     const bossText = document.getElementById('target-boss-rage-text');
@@ -199,19 +234,39 @@ export class BattleHud {
       document.getElementById('target-level').textContent = '-';
       document.getElementById('target-hp-fill').style.width = '0%';
       document.getElementById('target-hp-text').textContent = '0 / 0';
+      if (breakWrap) breakWrap.classList.add('hidden');
       if (bossWrap) bossWrap.classList.add('hidden');
       if (bossWarn) bossWarn.classList.add('hidden');
       this.renderStatusChips(statusesEl, []);
       return;
     }
 
-    document.getElementById('target-name').textContent = enemy.isBoss ? `👑 ${enemy.name}` : enemy.name;
+    const prefix = enemy.isBoss ? '👑 ' : enemy.isElite ? '✦ ' : '';
+    document.getElementById('target-name').textContent = `${prefix}${enemy.name}`;
     document.getElementById('target-level').textContent = enemy.isBoss
       ? `BOSS Lv.${enemy.level}`
-      : `Lv.${enemy.level}`;
+      : enemy.isElite
+        ? `TINH ANH Lv.${enemy.level}`
+        : `Lv.${enemy.level}`;
     const hpPct = Math.max(0, Math.min(100, (enemy.hp / enemy.maxHp) * 100));
     document.getElementById('target-hp-fill').style.width = `${hpPct}%`;
     document.getElementById('target-hp-text').textContent = `${enemy.hp} / ${enemy.maxHp}`;
+
+    if (breakWrap && breakFill && breakText) {
+      const maxBreak = Math.max(0, Number(enemy.maxBreak) || 0);
+      if (maxBreak > 0) {
+        const bp = Math.max(0, Math.min(maxBreak, Number(enemy.breakPoints ?? maxBreak)));
+        const brPct = enemy.isBroken ? 100 : (bp / maxBreak) * 100;
+        breakFill.style.width = `${brPct}%`;
+        breakFill.classList.toggle('broken', Boolean(enemy.isBroken));
+        breakText.textContent = enemy.isBroken
+          ? '💥 VỠ GIÁP (+50% ST)'
+          : `GIÁP ${bp} / ${maxBreak}`;
+        breakWrap.classList.remove('hidden');
+      } else {
+        breakWrap.classList.add('hidden');
+      }
+    }
 
     if (bossWrap && bossFill && bossText && bossWarn) {
       if (enemy.isBoss) {
@@ -232,21 +287,19 @@ export class BattleHud {
       }
     }
 
-    const chips = [];
-    if (enemy.elementMark && enemy.elementMark.duration > 0) {
-      const meta = ELEMENT_META[enemy.elementMark.element];
-      if (meta) {
-        chips.push({
-          type: `mark_${enemy.elementMark.element}`,
-          label: meta.markLabel,
-          duration: enemy.elementMark.duration,
-        });
-      }
-    }
-    if (Array.isArray(enemy.statuses)) {
-      chips.push(...enemy.statuses);
-    }
+    const chips = Array.isArray(enemy.statuses) ? [...enemy.statuses] : [];
     this.renderStatusChips(statusesEl, chips);
+  }
+
+  updateDefenseQteToggle(autoSkip) {
+    const el = document.getElementById('btn-toggle-defense-qte');
+    if (!el) return;
+    const enabled = !autoSkip;
+    el.classList.toggle('active', enabled);
+    el.textContent = enabled ? '🛡 Parry: BẬT' : '🛡 Parry: TẮT';
+    el.title = enabled
+      ? 'Đang bật QTE phòng thủ (bấm để tự bỏ qua)'
+      : 'Đang tự bỏ qua QTE phòng thủ (bấm để bật lại)';
   }
 
   renderStatusChips(container, statuses) {
@@ -338,6 +391,7 @@ export class BattleHud {
     const lvEl = document.getElementById('select-hero-level');
     const expEl = document.getElementById('select-exp-text');
     const goldEl = document.getElementById('select-gold-text');
+    const starStoneEl = document.getElementById('select-starstone-text');
     const stageEl = document.getElementById('select-stage-progress');
     const enterBtn = document.getElementById('btn-enter-battle');
 
@@ -350,6 +404,9 @@ export class BattleHud {
           : `EXP ${progress.exp} / ${needed}`;
     }
     if (goldEl) goldEl.textContent = `💰 ${progress.gold} Vàng`;
+    if (starStoneEl) {
+      starStoneEl.textContent = `💎 ${Math.floor(progress.starStones || 0).toLocaleString('vi-VN')} Tinh Thạch`;
+    }
     if (stageEl) stageEl.textContent = `Ải mở: ${progress.highestUnlockedStage} / ${totalStages}`;
     if (enterBtn) {
       const targetStage = Math.min(
@@ -362,12 +419,16 @@ export class BattleHud {
 
   isAnyModalOpen() {
     const cityModalEl = document.getElementById('city-building-modal');
+    const astrologyModalEl = document.getElementById('astrology-modal');
+    const charCreateEl = document.getElementById('char-create-screen');
     return [
       this.resultModalEl,
       this.stageMapModalEl,
       this.upgradeModalEl,
       this.resetModalEl,
       cityModalEl,
+      astrologyModalEl,
+      charCreateEl,
     ].some((el) => el && !el.classList.contains('hidden'));
   }
 
@@ -427,10 +488,14 @@ export class BattleHud {
           : Math.max(0, Math.min(100, (progress.exp / needed) * 100));
 
       if (summaryEl) {
+        const stonePart =
+          rewardReport.starStonesGained > 0
+            ? ` • +${rewardReport.starStonesGained} 💎`
+            : '';
         if (isSpire) {
-          summaryEl.textContent = `Nhận thưởng: +${rewardReport.goldGained} Vàng • +${rewardReport.soulGained} Chiến Hồn • +${rewardReport.expGained} EXP (🎁 ${rewardReport.chestName}: +${rewardReport.chestGold}V, +${rewardReport.chestSoul} Hồn)`;
+          summaryEl.textContent = `Nhận thưởng: +${rewardReport.goldGained} Vàng • +${rewardReport.soulGained} Chiến Hồn • +${rewardReport.expGained} EXP${stonePart} (🎁 ${rewardReport.chestName}: +${rewardReport.chestGold}V, +${rewardReport.chestSoul} Hồn)`;
         } else {
-          summaryEl.textContent = `Nhận thưởng: +${rewardReport.goldGained} Vàng • +${rewardReport.expGained} EXP (Hiện có: ${progress.gold} Vàng)`;
+          summaryEl.textContent = `Nhận thưởng: +${rewardReport.goldGained} Vàng • +${rewardReport.expGained} EXP${stonePart} (Hiện có: ${progress.gold} Vàng)`;
         }
       }
       if (expLabelEl) expLabelEl.textContent = `Lv.${progress.level}`;
@@ -621,7 +686,7 @@ export class BattleHud {
           </div>
           <div class="stage-map-meta">
             <span>Khuyến nghị: <strong>Lv.${stage.recommendedLevel || stage.number}</strong></span>
-            <span>Thưởng: <strong>${stage.rewards.gold}V • ${stage.rewards.exp} EXP</strong></span>
+            <span>Thưởng: <strong>${stage.rewards.gold}V • ${stage.rewards.exp} EXP${stage.rewards.starStones ? ` • ${stage.rewards.starStones}💎` : ''}</strong></span>
             <span>${stage.isBossStage ? 'Boss + 2 Hộ vệ' : `${stage.enemies.length} Quái vật`}</span>
           </div>
           <button class="stage-map-btn" type="button" ${unlocked ? '' : 'disabled'}>${btnLabel}</button>
@@ -759,7 +824,7 @@ export class BattleHud {
           <span class="spire-sweep-info">
             ${
               sweep.available
-                ? `Thưởng Càn Quét: +${sweep.rewards.gold}V • +${sweep.rewards.soul} Hồn • +${sweep.rewards.exp} EXP`
+                ? `Thưởng Càn Quét: +${sweep.rewards.gold}V • +${sweep.rewards.soul} Hồn • +${sweep.rewards.exp} EXP${sweep.rewards.starStones ? ` • +${sweep.rewards.starStones}💎` : ''}`
                 : sweep.reason
             }
           </span>
@@ -796,6 +861,7 @@ export class BattleHud {
             <span class="spire-reward-pill">💰 +${floorData.rewards.gold} Vàng</span>
             <span class="spire-reward-pill soul">💠 +${floorData.rewards.soul} Chiến Hồn</span>
             <span class="spire-reward-pill">✨ +${floorData.rewards.exp} EXP</span>
+            <span class="spire-reward-pill starstone">💎 +${floorData.rewards.starStones || 0} Tinh Thạch</span>
             <span class="spire-reward-pill chest">🎁 ${floorData.rewards.chestName}: +${floorData.rewards.chestGold}V, +${floorData.rewards.chestSoul} Hồn</span>
           </div>
 
@@ -888,15 +954,26 @@ export class BattleHud {
       if (!el) return;
       el.innerHTML = CLASS_LIST.map((c) => `<option value="${c.id}">${c.name}</option>`).join('');
       el.value = progress.selectedClassId;
+      const locked = Boolean(progress.characterCreated);
+      el.disabled = locked;
+      el.title = locked ? 'Hệ nhân vật đã được khóa cố định' : '';
       el.onchange = () => {
+        if (locked) return;
         if (onChangeClass) onChangeClass(el.value);
       };
     };
     const fillComp = (el) => {
       if (!el) return;
-      el.innerHTML = COMPANION_LIST.map(
-        (c) => `<option value="${c.id}">${c.icon} ${c.name}</option>`
-      ).join('');
+      const ownedIds = getOwnedSpiritIds(progress);
+      const listIds = ownedIds.length > 0 ? ownedIds : [progress.selectedCompanionId];
+      el.innerHTML = listIds
+        .map((id) => {
+          const s = getSpiritById(id);
+          const bt = getSpiritBreakthrough(progress, id);
+          const btText = bt > 0 ? ` • ĐP+${bt}` : '';
+          return `<option value="${s.id}">${s.icon} ${s.name} (${s.rarity}★${btText})</option>`;
+        })
+        .join('');
       el.value = progress.selectedCompanionId;
       el.onchange = () => {
         if (onChangeCompanion) onChangeCompanion(el.value);
@@ -973,7 +1050,10 @@ export class BattleHud {
     if (heroBadge) {
       const wLv = (progress.upgrades && progress.upgrades.weapon) || 0;
       const wing = getWingById(progress.equippedWingId || DEFAULT_WING_ID);
-      heroBadge.textContent = `${classData.name} Lv.${effectiveStats.level} • Cánh B${wing.tier} • +${wLv}`;
+      const heroDisplay = progress.heroName
+        ? `${progress.heroName} • ${classData.name}`
+        : classData.name;
+      heroBadge.textContent = `${heroDisplay} Lv.${effectiveStats.level} • Cánh B${wing.tier} • +${wLv}`;
     }
     if (goldVal) goldVal.textContent = `💰 ${progress.gold} Vàng`;
 

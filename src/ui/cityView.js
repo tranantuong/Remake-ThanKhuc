@@ -100,6 +100,37 @@ function getBuildingSvg(buildingId) {
       </svg>
     `;
   }
+  if (buildingId === 'arena_astrology') {
+    return `
+      <svg class="city-bldg-svg" viewBox="0 0 180 140" aria-hidden="true">
+        <defs>
+          <linearGradient id="asDome" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#93c5fd"/>
+            <stop offset="48%" stop-color="#312e81"/>
+            <stop offset="100%" stop-color="#0f172a"/>
+          </linearGradient>
+          <linearGradient id="asGold" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#fff3b0"/>
+            <stop offset="55%" stop-color="#f59e0b"/>
+            <stop offset="100%" stop-color="#92400e"/>
+          </linearGradient>
+        </defs>
+        <ellipse cx="90" cy="118" rx="70" ry="14" fill="rgba(10,14,34,0.58)"/>
+        <ellipse cx="90" cy="108" rx="58" ry="12" fill="url(#asDome)" stroke="url(#asGold)" stroke-width="2.2"/>
+        <ellipse cx="90" cy="98" rx="46" ry="9" fill="#1e1b4b" stroke="#c084fc" stroke-width="1.6"/>
+        <ellipse cx="90" cy="60" rx="40" ry="40" fill="none" stroke="url(#asGold)" stroke-width="2.4" opacity="0.9"/>
+        <ellipse cx="90" cy="60" rx="50" ry="16" fill="none" stroke="#93c5fd" stroke-width="2" transform="rotate(-18 90 60)"/>
+        <ellipse cx="90" cy="60" rx="50" ry="16" fill="none" stroke="#fde68a" stroke-width="1.6" transform="rotate(24 90 60)"/>
+        <circle cx="90" cy="60" r="18" fill="rgba(147,197,253,0.22)"/>
+        <polygon points="90,26 98,52 124,60 98,68 90,94 82,68 56,60 82,52" fill="url(#asGold)" stroke="#ffffff" stroke-width="1.2"/>
+        <circle cx="90" cy="60" r="6" fill="#ffffff"/>
+        <circle cx="48" cy="36" r="2.6" fill="#fde68a"/>
+        <circle cx="134" cy="32" r="2.8" fill="#a5f3fc"/>
+        <circle cx="144" cy="82" r="2.2" fill="#d8b4fe"/>
+        <circle cx="38" cy="80" r="2.2" fill="#fde68a"/>
+      </svg>
+    `;
+  }
   if (buildingId === 'blacksmith') {
     return `
       <svg class="city-bldg-svg" viewBox="0 0 180 140" aria-hidden="true">
@@ -578,7 +609,7 @@ export class CityView {
 
     for (const bldg of BUILDING_LIST) {
       const node = document.createElement('div');
-      node.className = `city-building-node bldg-${bldg.id}${bldg.unlocked ? '' : ' locked'}${bldg.isPortal ? ' is-portal' : ''}${bldg.isHotspot ? ' is-hotspot' : ''}`;
+      node.className = `city-building-node bldg-${bldg.id}${bldg.unlocked ? '' : ' locked'}${bldg.isPortal ? ' is-portal' : ''}${bldg.isAstrology ? ' is-astrology' : ''}${bldg.isHotspot ? ' is-hotspot' : ''}`;
       if (bldg.isPortal) {
         node.id = 'btn-city-campaign';
       }
@@ -598,9 +629,11 @@ export class CityView {
 
       const defaultBadgeText = bldg.isPortal
         ? 'Ải & Tháp'
-        : bldg.unlocked
-          ? 'Lv.1'
-          : 'Khóa';
+        : bldg.isAstrology
+          ? 'Triệu Hồi'
+          : bldg.unlocked
+            ? 'Lv.1'
+            : 'Khóa';
 
       node.innerHTML = `
         <button class="city-harvest-bubble hidden" type="button" data-quick-collect="${bldg.id}"></button>
@@ -673,6 +706,12 @@ export class CityView {
           }
           return;
         }
+        if (bldg.isAstrology) {
+          if (this.callbacks.onOpenAstrology) {
+            this.callbacks.onOpenAstrology();
+          }
+          return;
+        }
         if (!bldg.unlocked) {
           this.showToast(
             `${bldg.name}: Khu vực khóa — Sắp ra mắt ở phiên bản tiếp theo!`,
@@ -696,6 +735,8 @@ export class CityView {
           } else if (bldg.id === 'barracks') {
             this.barracksActiveTab = 'formation';
             this.openBuildingModal('barracks');
+          } else if (bldg.isAstrology && this.callbacks.onOpenAstrology) {
+            this.callbacks.onOpenAstrology();
           } else if (bldg.isPortal && this.callbacks.onOpenCampaign) {
             this.callbacks.onOpenCampaign('spire');
           }
@@ -727,10 +768,11 @@ export class CityView {
     const subEl = document.getElementById('city-hero-sub');
     const goldEl = document.getElementById('city-gold-value');
     const soulEl = document.getElementById('city-soul-value');
+    const starStoneEl = document.getElementById('city-starstone-value');
     const portalSub = document.getElementById('city-portal-stage-label');
 
     if (emblemEl && classData) emblemEl.textContent = classData.emblem;
-    if (nameEl && classData) nameEl.textContent = classData.name;
+    if (nameEl && classData) nameEl.textContent = progress.heroName || classData.name;
     if (lvEl) lvEl.textContent = `Lv.${progress.level}`;
     if (powerEl) powerEl.textContent = combatPower.toLocaleString('vi-VN');
 
@@ -741,14 +783,19 @@ export class CityView {
         : `EXP ${progress.exp}/${needed}`;
     if (subEl) {
       const compName = companionData ? companionData.name : 'Anh Linh';
+      const compBt = progress.ownedSpirits?.[companionData?.id]?.breakthrough || 0;
+      const btNote = compBt > 0 ? ` (ĐP+${compBt})` : '';
       const wLv = effectiveStats?.weaponEnhance || 0;
       const wingTier = effectiveStats?.wing?.tier || 1;
-      subEl.textContent = `${expText} • ${compName} • Cánh B${wingTier} • VK +${wLv}`;
+      subEl.textContent = `${classData?.name || ''} • ${expText} • ${compName}${btNote} • Cánh B${wingTier} • VK +${wLv}`;
     }
 
     if (goldEl) goldEl.textContent = Math.floor(progress.gold || 0).toLocaleString('vi-VN');
     if (soulEl) {
       soulEl.textContent = Math.floor(this.cityManager.getSoulPoints()).toLocaleString('vi-VN');
+    }
+    if (starStoneEl) {
+      starStoneEl.textContent = Math.floor(progress.starStones || 0).toLocaleString('vi-VN');
     }
 
     if (portalSub) {
@@ -785,7 +832,28 @@ export class CityView {
       if (bldg.isPortal) {
         const unlockedStage = progress?.highestUnlockedStage || 1;
         const maxFloor = progress?.maxSpireFloor || 0;
+        if (bldg.isAstrology) {
+        const pity = Math.max(0, Math.floor(Number(progress?.pityCount) || 0));
+        const stones = Math.max(0, Math.floor(Number(progress?.starStones) || 0));
         if (lvEl) {
+          lvEl.textContent = `Pity ${pity}/50`;
+        }
+        if (dotEl) dotEl.classList.toggle('hidden', stones < 100);
+        if (bubbleEl) {
+          if (stones >= 1000) {
+            bubbleEl.textContent = '🌟 Quay x10!';
+            bubbleEl.className = 'city-harvest-bubble astrology';
+          } else if (stones >= 100) {
+            bubbleEl.textContent = '✨ Triệu Hồi!';
+            bubbleEl.className = 'city-harvest-bubble astrology';
+          } else {
+            bubbleEl.className = 'city-harvest-bubble hidden';
+          }
+        }
+        continue;
+      }
+
+      if (lvEl) {
           lvEl.textContent = `Ải ${unlockedStage}/5 • T.${maxFloor}`;
         }
         const hasFreeSweep = sweepStatus.available && sweepStatus.isFree && sweepStatus.canSweep;
@@ -794,6 +862,27 @@ export class CityView {
           if (hasFreeSweep) {
             bubbleEl.textContent = '🗼 Càn quét free!';
             bubbleEl.className = 'city-harvest-bubble spire';
+          } else {
+            bubbleEl.className = 'city-harvest-bubble hidden';
+          }
+        }
+        continue;
+      }
+
+      if (bldg.isAstrology) {
+        const pity = Math.max(0, Math.floor(Number(progress?.pityCount) || 0));
+        const stones = Math.max(0, Math.floor(Number(progress?.starStones) || 0));
+        if (lvEl) {
+          lvEl.textContent = `Pity ${pity}/50`;
+        }
+        if (dotEl) dotEl.classList.toggle('hidden', stones < 100);
+        if (bubbleEl) {
+          if (stones >= 1000) {
+            bubbleEl.textContent = '🌟 Quay x10!';
+            bubbleEl.className = 'city-harvest-bubble astrology';
+          } else if (stones >= 100) {
+            bubbleEl.textContent = '✨ Triệu Hồi!';
+            bubbleEl.className = 'city-harvest-bubble astrology';
           } else {
             bubbleEl.className = 'city-harvest-bubble hidden';
           }

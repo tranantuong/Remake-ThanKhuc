@@ -14,12 +14,12 @@ export const BATTLE_FORMATION = {
     facing: 'right',
   },
   companion: {
-    x: 424,
-    y: 372,
-    scale: 0.76,
+    x: 398,
+    y: 392,
+    scale: 1.0,
     facing: 'right',
-    followOffsetX: -62,
-    followOffsetY: -154,
+    followOffsetX: -88,
+    followOffsetY: -134,
   },
   troops: [
     { slot: 0, label: 'Hàng Sau Trên', x: 320, y: 472, scale: 0.96, facing: 'right' },

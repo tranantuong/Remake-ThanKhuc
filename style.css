@@ -757,6 +757,14 @@ body {
   height: 34px;
   font-size: 18px;
   border-width: 1.5px;
+  overflow: hidden;
+}
+
+.unit-emblem.small .companion-emblem-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  padding: 2px;
 }
 
 .unit-info {
@@ -4427,3 +4435,1457 @@ body {
   padding: 3px 8px;
   font-size: 10.5px;
 }
+
+/* ==================== Phase: Locked Class, Star Stones & Đài Tinh Chiêm Gacha ==================== */
+
+.city-res-pill.starstone,
+.prog-pill.starstone,
+.spire-reward-pill.starstone {
+  border-color: rgba(125, 211, 252, 0.78);
+  background: linear-gradient(135deg, rgba(16, 26, 62, 0.92), rgba(36, 22, 68, 0.92));
+  color: #bae6fd;
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.22);
+}
+
+.btn-mini-bronze.astro-btn {
+  border-color: rgba(147, 197, 253, 0.8);
+  background: linear-gradient(180deg, rgba(30, 52, 114, 0.95), rgba(16, 24, 58, 0.96));
+  color: #e0f2fe;
+}
+
+.btn-mini-bronze.astro-btn:hover {
+  border-color: #fde68a;
+  color: #fff3b0;
+  box-shadow: 0 0 12px rgba(147, 197, 253, 0.42);
+}
+
+/* Preserve exact stone-pad anchor center for unlocked Đài Tinh Chiêm (77.5%, 54.5%, 14%) */
+.city-building-node.is-astrology,
+.city-building-node.bldg-arena_astrology {
+  transform: translate(-50%, -50%);
+  transform-origin: center center;
+}
+
+.city-building-node.is-astrology .city-bldg-visual {
+  filter: drop-shadow(0 0 10px rgba(99, 102, 241, 0.45));
+}
+
+.city-building-node.is-astrology:not(.locked):hover .city-bldg-visual {
+  transform: scale(1.06);
+  filter: drop-shadow(0 0 16px rgba(147, 197, 253, 0.85)) drop-shadow(0 0 8px rgba(251, 191, 36, 0.65));
+}
+
+.city-building-node.is-astrology .city-bldg-plate {
+  border-color: #93c5fd;
+  background: linear-gradient(180deg, rgba(19, 28, 72, 0.96), rgba(9, 13, 36, 0.98));
+  box-shadow: 0 0 14px rgba(96, 165, 250, 0.35), 0 4px 12px rgba(0, 0, 0, 0.7);
+}
+
+.city-building-node.is-astrology .city-bldg-lv {
+  background: rgba(56, 189, 248, 0.25);
+  color: #e0f2fe;
+}
+
+.city-harvest-bubble.astrology {
+  border-color: #93c5fd;
+  background: linear-gradient(180deg, rgba(30, 58, 138, 0.96), rgba(49, 46, 129, 0.96));
+  color: #fef08a;
+  box-shadow: 0 0 14px rgba(96, 165, 250, 0.55);
+}
+
+/* ==================== Character Creation Screen (1280x720) ==================== */
+#char-create-screen {
+  position: absolute;
+  inset: 0;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.char-create-backdrop {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(circle at 50% 18%, rgba(245, 195, 92, 0.22), transparent 52%),
+    radial-gradient(circle at 18% 82%, rgba(56, 189, 248, 0.16), transparent 44%),
+    radial-gradient(circle at 84% 78%, rgba(168, 85, 247, 0.16), transparent 44%),
+    linear-gradient(180deg, rgba(8, 10, 24, 0.95) 0%, rgba(12, 9, 20, 0.98) 100%);
+}
+
+.char-create-content {
+  position: relative;
+  z-index: 2;
+  width: 1200px;
+  max-height: 696px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+}
+
+.char-create-title {
+  font-size: 38px;
+}
+
+.char-create-name-bar {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 8px 16px;
+  border-radius: 10px;
+  background: rgba(15, 18, 38, 0.92);
+  border: 1.5px solid rgba(244, 216, 138, 0.55);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.52);
+}
+
+.char-name-label {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--gold-bright);
+  white-space: nowrap;
+}
+
+.char-name-input {
+  width: 260px;
+  padding: 7px 12px;
+  border-radius: 7px;
+  border: 1.5px solid rgba(201, 162, 75, 0.65);
+  background: rgba(9, 10, 20, 0.95);
+  color: #fff8e1;
+  font-family: var(--font-ui);
+  font-size: 14px;
+  font-weight: 600;
+  outline: none;
+  user-select: text;
+}
+
+.char-name-input:focus {
+  border-color: #fde68a;
+  box-shadow: 0 0 12px rgba(244, 216, 138, 0.35);
+}
+
+.char-gift-pill {
+  margin-left: auto;
+  padding: 5px 12px;
+  border-radius: 99px;
+  font-size: 12px;
+  color: #e0f2fe;
+  border: 1px solid rgba(125, 211, 252, 0.55);
+  background: linear-gradient(135deg, rgba(20, 36, 78, 0.9), rgba(49, 28, 86, 0.85));
+  white-space: nowrap;
+}
+
+.char-create-cards {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 14px;
+}
+
+.char-create-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: linear-gradient(180deg, rgba(24, 21, 42, 0.96) 0%, rgba(12, 11, 22, 0.98) 100%);
+  border: 2px solid var(--gold-dark);
+  color: var(--text-ivory);
+  text-align: left;
+  cursor: pointer;
+  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.char-create-card:hover {
+  transform: translateY(-4px);
+  border-color: var(--gold-mid);
+}
+
+.char-create-card.selected {
+  border-color: #fde68a;
+  transform: translateY(-5px);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.72), 0 0 24px rgba(244, 216, 138, 0.35);
+}
+
+.char-create-card.selected .card-selected-badge {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.char-create-portrait {
+  height: 196px;
+  border-radius: 8px;
+  border: 1px solid rgba(201, 162, 75, 0.3);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  overflow: hidden;
+  padding-top: 6px;
+}
+
+.char-create-portrait img {
+  height: 100%;
+  width: auto;
+  max-width: 100%;
+  object-fit: contain;
+  filter: drop-shadow(0 6px 12px rgba(0, 0, 0, 0.65));
+}
+
+.char-create-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.char-create-emblem {
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  border: 1.5px solid var(--gold-bright);
+  background: rgba(18, 14, 28, 0.92);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+}
+
+.char-create-head h3 {
+  font-size: 16px;
+  color: #fff3c4;
+  line-height: 1.15;
+}
+
+.char-create-role {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.char-starter-spirit {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: rgba(76, 29, 149, 0.25);
+  border: 1px solid rgba(192, 132, 252, 0.4);
+  font-size: 11px;
+  color: #e9d5ff;
+}
+
+.char-starter-spirit strong {
+  color: #fff;
+  font-size: 11.5px;
+}
+
+.char-create-footer {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 16px;
+  border-radius: 10px;
+  background: rgba(14, 12, 24, 0.9);
+  border: 1px solid rgba(201, 162, 75, 0.35);
+}
+
+.char-lock-note {
+  font-size: 12.5px;
+  color: #fde68a;
+}
+
+/* ==================== Locked Class Indicators ==================== */
+.class-lock-banner {
+  width: 100%;
+  text-align: center;
+  padding: 4px 12px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #fde68a;
+  background: rgba(120, 53, 15, 0.26);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+}
+
+.class-card.locked-active {
+  cursor: default;
+  transform: none;
+  border-color: #fbbf24;
+}
+
+.class-card.locked-active .card-selected-badge,
+.class-card.locked-other .card-selected-badge {
+  top: -11px;
+  right: 10px;
+  font-size: 9.5px;
+  padding: 2px 8px;
+  letter-spacing: 0.4px;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.65);
+  z-index: 3;
+}
+
+.class-card.locked-active:hover {
+  transform: none;
+}
+
+.class-card .card-top {
+  padding-top: 2px;
+}
+
+.class-card.locked-other {
+  opacity: 0.44;
+  filter: grayscale(0.68);
+  cursor: not-allowed;
+  transform: none !important;
+  border-color: #4b4554;
+}
+
+.class-card.locked-other .card-selected-badge.locked {
+  opacity: 1;
+  transform: translateY(0);
+  background: rgba(34, 30, 44, 0.95);
+  color: #c2b394;
+  border: 1px solid #6a6270;
+}
+
+/* ==================== Spirit Visuals, Rarity & Breakthrough ==================== */
+.companion-header-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.companion-cards {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 10px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 2px 2px 4px;
+}
+
+.companion-cards .companion-card {
+  flex: 0 0 278px;
+  min-width: 260px;
+  padding: 7px 10px;
+}
+
+.companion-card.rarity-5 {
+  border-color: rgba(245, 158, 11, 0.65);
+}
+
+.companion-card.rarity-4 {
+  border-color: rgba(192, 132, 252, 0.58);
+}
+
+.companion-card.rarity-3 {
+  border-color: rgba(56, 189, 248, 0.52);
+}
+
+.companion-card.selected.element-earth {
+  border-color: #f0b94b;
+  box-shadow: 0 0 18px rgba(217, 164, 65, 0.42);
+}
+
+.comp-card-art {
+  flex-shrink: 0;
+}
+
+.comp-card-stars-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 1px;
+}
+
+.comp-stars {
+  font-size: 11px;
+  letter-spacing: 0.5px;
+}
+
+.comp-stars.rarity-5 { color: #fbbf24; }
+.comp-stars.rarity-4 { color: #d8b4fe; }
+.comp-stars.rarity-3 { color: #7dd3fc; }
+
+.rarity-tag {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 99px;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+}
+
+.rarity-tag-5 {
+  background: linear-gradient(90deg, #b45309, #f59e0b);
+  color: #fffbeb;
+  box-shadow: 0 0 8px rgba(245, 158, 11, 0.5);
+}
+
+.rarity-tag-4 {
+  background: linear-gradient(90deg, #6d28d9, #a855f7);
+  color: #faf5ff;
+}
+
+.rarity-tag-3 {
+  background: linear-gradient(90deg, #0369a1, #38bdf8);
+  color: #f0f9ff;
+}
+
+.spirit-bt-pill {
+  padding: 1px 6px;
+  border-radius: 99px;
+  font-size: 10px;
+  font-weight: 700;
+  color: #cbd5e1;
+  background: rgba(30, 41, 59, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+}
+
+.spirit-bt-pill.active {
+  color: #fef08a;
+  background: linear-gradient(90deg, rgba(180, 83, 9, 0.85), rgba(217, 119, 6, 0.9));
+  border-color: #fde047;
+  box-shadow: 0 0 8px rgba(251, 191, 36, 0.42);
+}
+
+.element-badge.element-earth {
+  background: rgba(217, 164, 65, 0.24);
+  border-color: #d9a441;
+  color: #ffe9b0;
+}
+
+.skill-slot.companion-slot.element-earth {
+  border-color: #d9a441;
+  box-shadow: 0 0 12px rgba(217, 164, 65, 0.3) inset;
+}
+
+/* Spirit Artwork Wrappers */
+.spirit-art-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 10px;
+}
+
+.spirit-art-wrap img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.55));
+}
+
+.spirit-art-wrap.select-sm,
+.spirit-orb-art.select-sm {
+  width: 52px;
+  height: 52px;
+}
+
+.spirit-art-wrap.banner-lg,
+.spirit-orb-art.banner-lg {
+  width: 146px;
+  height: 146px;
+}
+
+.spirit-art-wrap.coll-md,
+.spirit-orb-art.coll-md {
+  width: 78px;
+  height: 78px;
+}
+
+.spirit-art-wrap.reveal-sm,
+.spirit-orb-art.reveal-sm {
+  width: 76px;
+  height: 76px;
+}
+
+.spirit-art-wrap.reveal-lg,
+.spirit-orb-art.reveal-lg {
+  width: 158px;
+  height: 158px;
+}
+
+/* Luminous Elemental Orb Art for 3★ Spirits */
+.spirit-orb-art {
+  position: relative;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at 38% 32%, var(--orb-accent) 0%, var(--orb-primary) 52%, #0c1228 96%);
+  box-shadow: 0 0 18px var(--orb-primary), 0 0 6px var(--orb-accent) inset;
+  border: 2px solid var(--orb-secondary);
+}
+
+.spirit-orb-ring {
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  border: 1.5px dashed var(--orb-accent);
+  opacity: 0.72;
+  animation: astro-spin 9s linear infinite;
+}
+
+.spirit-orb-core {
+  position: relative;
+  z-index: 1;
+  font-size: 28px;
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.7));
+}
+
+.spirit-orb-art.select-sm .spirit-orb-core { font-size: 22px; }
+.spirit-orb-art.coll-md .spirit-orb-core { font-size: 32px; }
+.spirit-orb-art.reveal-sm .spirit-orb-core { font-size: 30px; }
+.spirit-orb-art.reveal-lg .spirit-orb-core { font-size: 62px; }
+
+/* ==================== Đài Tinh Chiêm Modal (Midnight Blue & Gold) ==================== */
+.astrology-modal-shell {
+  position: relative;
+  width: 1120px;
+  max-width: 96%;
+  height: 664px;
+  max-height: 95%;
+  padding: 16px 20px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 50% 0%, rgba(56, 189, 248, 0.18), transparent 46%),
+    radial-gradient(circle at 86% 24%, rgba(168, 85, 247, 0.18), transparent 42%),
+    linear-gradient(180deg, #09102a 0%, #0d1536 52%, #070b1d 100%);
+  border: 2px solid #eab308;
+  box-shadow:
+    0 0 0 1px rgba(147, 197, 253, 0.35) inset,
+    0 24px 68px rgba(0, 0, 0, 0.88),
+    0 0 42px rgba(59, 130, 246, 0.25);
+}
+
+.astro-starfield {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.45;
+  background-image:
+    radial-gradient(1.5px 1.5px at 8% 14%, #fff 50%, transparent 100%),
+    radial-gradient(1.5px 1.5px at 22% 76%, #fde68a 50%, transparent 100%),
+    radial-gradient(2px 2px at 36% 22%, #93c5fd 50%, transparent 100%),
+    radial-gradient(1.5px 1.5px at 54% 84%, #fff 50%, transparent 100%),
+    radial-gradient(2px 2px at 72% 16%, #fde68a 50%, transparent 100%),
+    radial-gradient(1.5px 1.5px at 88% 68%, #c4b5fd 50%, transparent 100%),
+    radial-gradient(1.5px 1.5px at 94% 34%, #bae6fd 50%, transparent 100%);
+}
+
+.astro-header,
+.astro-tabs,
+.astro-body,
+.astro-footer {
+  position: relative;
+  z-index: 2;
+}
+
+.astro-title {
+  background: linear-gradient(180deg, #fffbeb 0%, #fde68a 55%, #f59e0b 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.astro-sub {
+  color: #bfdbfe;
+}
+
+.astro-pity-pill {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 132px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.9);
+  border: 1.5px solid rgba(251, 191, 36, 0.7);
+}
+
+.astro-pity-text {
+  font-size: 11px;
+  color: #fef08a;
+  text-align: center;
+}
+
+.astro-pity-track {
+  width: 100%;
+  height: 5px;
+  border-radius: 99px;
+  background: rgba(30, 41, 59, 0.95);
+  overflow: hidden;
+}
+
+.astro-pity-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: linear-gradient(90deg, #38bdf8, #a855f7, #f59e0b);
+  transition: width 0.25s ease;
+}
+
+.astro-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  overflow: hidden;
+}
+
+.astro-banner {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 18px;
+  border-radius: 12px;
+  background:
+    radial-gradient(circle at 50% 42%, rgba(99, 102, 241, 0.22), transparent 62%),
+    linear-gradient(180deg, rgba(16, 26, 62, 0.85), rgba(8, 13, 34, 0.92));
+  border: 1.5px solid rgba(147, 197, 253, 0.42);
+}
+
+.astro-banner-badge {
+  padding: 4px 16px;
+  border-radius: 99px;
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  color: #fef08a;
+  background: linear-gradient(90deg, rgba(30, 58, 138, 0.9), rgba(109, 40, 217, 0.82), rgba(30, 58, 138, 0.9));
+  border: 1px solid rgba(251, 191, 36, 0.65);
+}
+
+.astro-ssr-showcase {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 20px;
+  align-items: center;
+  justify-items: center;
+  padding: 6px 24px;
+}
+
+.astro-ssr-card {
+  position: relative;
+  width: 100%;
+  max-width: 268px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 12px 12px;
+  border-radius: 12px;
+  background: linear-gradient(180deg, rgba(24, 34, 78, 0.82), rgba(11, 16, 40, 0.94));
+  border: 1.5px solid rgba(251, 191, 36, 0.62);
+  box-shadow: 0 12px 26px rgba(0, 0, 0, 0.55), 0 0 22px rgba(245, 158, 11, 0.22);
+}
+
+.astro-ssr-card.float-0 { animation: astro-float 3.4s ease-in-out infinite; }
+.astro-ssr-card.float-1 { animation: astro-float 3.4s ease-in-out 0.6s infinite; }
+.astro-ssr-card.float-2 { animation: astro-float 3.4s ease-in-out 1.2s infinite; }
+
+.astro-ssr-glow {
+  position: absolute;
+  inset: 0;
+  border-radius: 12px;
+  pointer-events: none;
+}
+
+.astro-ssr-stars {
+  font-size: 13px;
+  color: #fbbf24;
+  text-shadow: 0 0 8px rgba(251, 191, 36, 0.7);
+}
+
+.astro-ssr-name {
+  font-size: 14.5px;
+  font-weight: 800;
+  color: #fffbeb;
+}
+
+.astro-banner-rules {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+
+.astro-rule-chip {
+  padding: 4px 12px;
+  border-radius: 99px;
+  font-size: 11.5px;
+  color: #dbeafe;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(147, 197, 253, 0.35);
+}
+
+.astro-pull-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 22px;
+  padding: 4px 0 2px;
+}
+
+.btn-astro-pull {
+  position: relative;
+  min-width: 248px;
+  padding: 12px 26px;
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  cursor: pointer;
+  color: #fff;
+  font-family: var(--font-ui);
+  transition: transform 0.14s ease, box-shadow 0.14s ease, filter 0.14s ease;
+}
+
+.btn-astro-pull.single {
+  background: linear-gradient(180deg, #1d4ed8 0%, #1e3a8a 100%);
+  border: 2px solid #93c5fd;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.55), 0 0 18px rgba(56, 189, 248, 0.3);
+}
+
+.btn-astro-pull.ten {
+  background: linear-gradient(180deg, #d97706 0%, #92400e 100%);
+  border: 2px solid #fde047;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.6), 0 0 24px rgba(251, 191, 36, 0.48);
+}
+
+.btn-astro-pull:hover:not(:disabled) {
+  transform: translateY(-2px);
+  filter: brightness(1.1);
+}
+
+.btn-astro-pull:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+  filter: grayscale(0.5);
+}
+
+.pull-badge {
+  position: absolute;
+  top: -10px;
+  right: 12px;
+  padding: 1px 8px;
+  border-radius: 99px;
+  font-size: 9.5px;
+  font-weight: 800;
+  color: #451a03;
+  background: #fde047;
+  border: 1px solid #fffbeb;
+}
+
+.pull-label {
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.6px;
+}
+
+.pull-cost {
+  font-size: 12px;
+  color: #fef9c3;
+  font-weight: 600;
+}
+
+.astro-empty-hint {
+  text-align: center;
+  font-size: 12px;
+  color: #fca5a5;
+}
+
+.astro-hint {
+  color: #bfdbfe;
+}
+
+/* Collection Grid */
+.astro-collection-grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 9px;
+  overflow-y: auto;
+  padding: 2px 4px;
+}
+
+.astro-coll-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 8px;
+  border-radius: 10px;
+  background: linear-gradient(180deg, rgba(20, 29, 64, 0.92), rgba(10, 14, 34, 0.96));
+  border: 1.5px solid rgba(148, 163, 184, 0.35);
+}
+
+.astro-coll-card.owned.rarity-5 { border-color: #f59e0b; box-shadow: 0 0 14px rgba(245, 158, 11, 0.25); }
+.astro-coll-card.owned.rarity-4 { border-color: #a855f7; box-shadow: 0 0 12px rgba(168, 85, 247, 0.22); }
+.astro-coll-card.owned.rarity-3 { border-color: #38bdf8; }
+.astro-coll-card.equipped { box-shadow: 0 0 18px rgba(251, 191, 36, 0.55), 0 0 0 1px #fde047 inset; }
+
+.astro-coll-card.unowned {
+  opacity: 0.48;
+  filter: grayscale(0.75);
+}
+
+.astro-coll-top {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.astro-coll-stars {
+  font-size: 9.5px;
+  color: #fbbf24;
+}
+
+.astro-lock-pill {
+  font-size: 9.5px;
+  color: #94a3b8;
+}
+
+.astro-coll-visual {
+  height: 82px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.astro-coll-name {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #fff;
+  text-align: center;
+  line-height: 1.2;
+}
+
+.astro-coll-meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.astro-bonus-tag {
+  font-size: 10px;
+  font-weight: 800;
+  color: #86efac;
+}
+
+.astro-coll-stats {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 2px 6px;
+  font-size: 10.5px;
+  color: #cbd5e1;
+  text-align: center;
+  padding: 3px 4px;
+  border-radius: 6px;
+  background: rgba(8, 12, 28, 0.72);
+}
+
+.btn-astro-equip {
+  width: 100%;
+  padding: 5px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  font-family: var(--font-ui);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(30, 41, 59, 0.85);
+  color: #94a3b8;
+  cursor: not-allowed;
+}
+
+.btn-astro-equip.ready {
+  border-color: #93c5fd;
+  background: linear-gradient(180deg, #1d4ed8, #1e3a8a);
+  color: #f0f9ff;
+  cursor: pointer;
+}
+
+.btn-astro-equip.ready:hover {
+  border-color: #fde047;
+  color: #fffbeb;
+}
+
+.astro-equipped-badge {
+  width: 100%;
+  text-align: center;
+  padding: 5px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 800;
+  color: #451a03;
+  background: linear-gradient(90deg, #fde047, #f59e0b);
+}
+
+/* ==================== Gacha Reveal Overlay & 3D Card Flip ==================== */
+.astro-reveal-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 16px 22px;
+  background:
+    radial-gradient(circle at 50% 48%, rgba(30, 58, 138, 0.65), rgba(5, 8, 22, 0.97) 72%);
+  backdrop-filter: blur(6px);
+}
+
+.astro-reveal-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.astro-reveal-title {
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: 800;
+  color: #fef08a;
+  text-shadow: 0 0 16px rgba(251, 191, 36, 0.55);
+}
+
+.btn-gacha-skip {
+  padding: 7px 16px;
+  border-radius: 8px;
+  border: 1.5px solid #93c5fd;
+  background: rgba(15, 23, 42, 0.9);
+  color: #e0f2fe;
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.btn-gacha-skip:hover {
+  border-color: #fde047;
+  color: #fef08a;
+}
+
+.astro-burst {
+  position: relative;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.astro-burst-ring {
+  position: absolute;
+  border-radius: 50%;
+  border: 4px solid #38bdf8;
+  animation: astro-burst-expand 0.55s ease-out forwards;
+}
+
+.astro-burst-ring.r1 { width: 120px; height: 120px; }
+.astro-burst-ring.r2 { width: 220px; height: 220px; animation-delay: 0.08s; }
+
+.astro-burst.rarity-5 .astro-burst-ring { border-color: #fbbf24; box-shadow: 0 0 38px #f59e0b; }
+.astro-burst.rarity-4 .astro-burst-ring { border-color: #c084fc; box-shadow: 0 0 32px #a855f7; }
+.astro-burst.rarity-3 .astro-burst-ring { border-color: #38bdf8; box-shadow: 0 0 28px #0ea5e9; }
+
+.astro-burst-core {
+  font-size: 86px;
+  color: #fff;
+  animation: astro-burst-core 0.5s ease-out forwards;
+}
+
+.astro-cards-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.gacha-cards-grid.grid-1 {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.gacha-cards-grid.grid-10 {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 12px 14px;
+  justify-items: center;
+}
+
+.gacha-card {
+  perspective: 900px;
+  cursor: pointer;
+}
+
+.gacha-card.single {
+  width: 248px;
+  height: 368px;
+}
+
+.gacha-card.compact {
+  width: 176px;
+  height: 236px;
+}
+
+.gacha-card-inner {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  transition: transform 0.42s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.gacha-card.flipped .gacha-card-inner {
+  transform: rotateY(180deg);
+}
+
+.gacha-card-back,
+.gacha-card-front {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+  border-radius: 12px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.gacha-card-back {
+  background: linear-gradient(155deg, #1e295d 0%, #0b112d 100%);
+  border: 2px solid #eab308;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.65);
+}
+
+.gacha-back-sigil {
+  font-size: 46px;
+  color: #fde047;
+  text-shadow: 0 0 18px rgba(251, 191, 36, 0.85);
+}
+
+.gacha-back-ring {
+  position: absolute;
+  width: 68%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  border: 1.5px dashed rgba(253, 224, 71, 0.55);
+  animation: astro-spin 8s linear infinite;
+}
+
+.gacha-card-front {
+  transform: rotateY(180deg);
+  justify-content: space-between;
+  padding: 10px 8px;
+  text-align: center;
+}
+
+.gacha-card-front.rarity-3 {
+  background: linear-gradient(180deg, #0c2c4d 0%, #0b1630 100%);
+  border: 2px solid #38bdf8;
+  box-shadow: 0 0 20px rgba(56, 189, 248, 0.45);
+}
+
+.gacha-card-front.rarity-4 {
+  background: linear-gradient(180deg, #3b1764 0%, #160c2e 100%);
+  border: 2px solid #c084fc;
+  box-shadow: 0 0 24px rgba(192, 132, 252, 0.58);
+}
+
+.gacha-card-front.rarity-5 {
+  background: linear-gradient(180deg, #693307 0%, #241207 100%);
+  border: 2.5px solid #fde047;
+  box-shadow: 0 0 32px rgba(245, 158, 11, 0.85);
+}
+
+.gacha-card-rays {
+  position: absolute;
+  inset: -40%;
+  background: repeating-conic-gradient(
+    from 0deg,
+    rgba(255, 255, 255, 0.14) 0deg 10deg,
+    transparent 10deg 30deg
+  );
+  opacity: 0.25;
+  animation: astro-spin 16s linear infinite;
+  pointer-events: none;
+}
+
+.gacha-card-front.rarity-5 .gacha-card-rays { opacity: 0.48; }
+
+.gacha-card-top,
+.gacha-card-art,
+.gacha-card-name,
+.gacha-card-front .element-badge,
+.gacha-status-tag {
+  position: relative;
+  z-index: 1;
+}
+
+.gacha-card-top {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.gacha-card-stars {
+  font-size: 10.5px;
+  color: #fde047;
+}
+
+.gacha-card.single .gacha-card-stars { font-size: 15px; }
+
+.gacha-card-name {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #fff;
+  line-height: 1.2;
+}
+
+.gacha-card.single .gacha-card-name { font-size: 18px; }
+.gacha-card.compact .gacha-card-name { font-size: 11px; line-height: 1.15; }
+
+.char-starter-spirit-img {
+  width: 24px;
+  height: 24px;
+  object-fit: contain;
+  vertical-align: middle;
+  margin-right: 4px;
+}
+
+.gacha-status-tag {
+  padding: 2px 8px;
+  border-radius: 99px;
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.gacha-status-tag.new {
+  background: linear-gradient(90deg, #16a34a, #4ade80);
+  color: #052e16;
+}
+
+.gacha-status-tag.bt {
+  background: linear-gradient(90deg, #d97706, #fde047);
+  color: #451a03;
+}
+
+.gacha-status-tag.refund {
+  background: rgba(56, 189, 248, 0.26);
+  border: 1px solid #38bdf8;
+  color: #bae6fd;
+}
+
+.astro-reveal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(147, 197, 253, 0.3);
+}
+
+.astro-reveal-summary {
+  font-size: 13px;
+  font-weight: 700;
+  color: #fef08a;
+}
+
+.astro-reveal-btns {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.btn-mini-bronze.astro-mini-pull:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+@keyframes astro-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-7px); }
+}
+
+@keyframes astro-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes astro-burst-expand {
+  0% { transform: scale(0.25); opacity: 1; }
+  100% { transform: scale(2.8); opacity: 0; }
+}
+
+@keyframes astro-burst-core {
+  0% { transform: scale(0.2) rotate(0deg); opacity: 1; }
+  65% { transform: scale(1.4) rotate(90deg); opacity: 1; }
+  100% { transform: scale(2.1) rotate(135deg); opacity: 0; }
+}
+
+/* ==================== Unique Spirits, Parry QTE & Break Bar ==================== */
+
+.element-badge.element-water {
+  background: rgba(14, 165, 233, 0.24);
+  border-color: #38bdf8;
+  color: #bae6fd;
+}
+
+.element-badge.element-wind {
+  background: rgba(45, 212, 191, 0.22);
+  border-color: #2dd4bf;
+  color: #ccfbf1;
+}
+
+.element-badge.element-wood {
+  background: rgba(74, 222, 128, 0.22);
+  border-color: #4ade80;
+  color: #dcfce7;
+}
+
+.companion-card.selected.element-water {
+  border-color: #38bdf8;
+  box-shadow: 0 0 18px rgba(14, 165, 233, 0.42);
+}
+
+.companion-card.selected.element-wind {
+  border-color: #2dd4bf;
+  box-shadow: 0 0 18px rgba(45, 212, 191, 0.42);
+}
+
+.companion-card.selected.element-wood {
+  border-color: #4ade80;
+  box-shadow: 0 0 18px rgba(74, 222, 128, 0.42);
+}
+
+.skill-slot.companion-slot.element-water {
+  border-color: #38bdf8;
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.3) inset;
+}
+
+.skill-slot.companion-slot.element-wind {
+  border-color: #2dd4bf;
+  box-shadow: 0 0 12px rgba(45, 212, 191, 0.3) inset;
+}
+
+.skill-slot.companion-slot.element-wood {
+  border-color: #4ade80;
+  box-shadow: 0 0 12px rgba(74, 222, 128, 0.3) inset;
+}
+
+.status-chip.status-slow {
+  border-color: #7dd3fc;
+  color: #e0f2fe;
+  background: rgba(14, 116, 144, 0.85);
+}
+
+.status-chip.status-atk_down {
+  border-color: #60a5fa;
+  color: #dbeafe;
+  background: rgba(30, 64, 175, 0.85);
+}
+
+.status-chip.status-broken {
+  border-color: #fde047;
+  color: #fef9c3;
+  background: rgba(133, 77, 14, 0.92);
+}
+
+/* Bespoke 4★ Species SVG Container */
+.spirit-species-art {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 12px;
+  background: radial-gradient(circle at 50% 45%, rgba(255, 255, 255, 0.08), rgba(10, 14, 30, 0.72));
+  border: 1.5px solid rgba(192, 132, 252, 0.48);
+  overflow: hidden;
+}
+
+.spirit-species-art svg {
+  width: 96%;
+  height: 96%;
+  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.5));
+}
+
+.spirit-species-art.select-sm { width: 52px; height: 52px; }
+.spirit-species-art.banner-lg { width: 146px; height: 146px; }
+.spirit-species-art.coll-md { width: 78px; height: 78px; }
+.spirit-species-art.reveal-sm { width: 76px; height: 76px; }
+.spirit-species-art.reveal-lg { width: 158px; height: 158px; }
+
+/* Enemy Break Bar in HUD Target Frame */
+.target-break-wrap {
+  margin-top: 3px;
+}
+
+.bar-track.break-track {
+  height: 14px;
+  border-color: rgba(248, 250, 252, 0.72);
+  background: rgba(15, 23, 42, 0.92);
+}
+
+.bar-fill.break-fill {
+  background: linear-gradient(90deg, #f8fafc 0%, #fef9c3 55%, #facc15 100%);
+  box-shadow: 0 0 8px rgba(250, 204, 21, 0.45);
+}
+
+.bar-fill.break-fill.broken {
+  background: linear-gradient(90deg, #b45309 0%, #f59e0b 50%, #fde047 100%);
+  animation: break-pulse 0.55s ease-in-out infinite alternate;
+}
+
+@keyframes break-pulse {
+  from { filter: brightness(0.95); }
+  to { filter: brightness(1.32); }
+}
+
+/* Parry QTE Toggle Button */
+.btn-mini-bronze.parry-toggle {
+  border-color: rgba(148, 163, 184, 0.55);
+  color: #cbd5e1;
+}
+
+.btn-mini-bronze.parry-toggle.active {
+  border-color: #fde047;
+  background: linear-gradient(180deg, rgba(161, 98, 7, 0.9), rgba(113, 63, 18, 0.94));
+  color: #fef9c3;
+  box-shadow: 0 0 10px rgba(250, 204, 21, 0.3);
+}
+
+/* Defense Parry Shrinking Ring Overlay on Hero */
+.parry-ring-overlay {
+  position: absolute;
+  left: 486px;
+  top: 408px;
+  width: 150px;
+  height: 150px;
+  transform: translate(-50%, -50%);
+  z-index: 16;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.parry-ring-target {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 108px;
+  height: 108px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  border: 4px solid rgba(253, 224, 71, 0.92);
+  box-shadow:
+    0 0 18px rgba(250, 204, 21, 0.55),
+    0 0 12px rgba(250, 204, 21, 0.25) inset;
+  background: radial-gradient(circle, rgba(250, 204, 21, 0.08), transparent 68%);
+}
+
+.parry-ring-outer {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 108px;
+  height: 108px;
+  transform: translate(-50%, -50%) scale(2.35);
+  border-radius: 50%;
+  border: 5px solid #38bdf8;
+  box-shadow: 0 0 18px rgba(56, 189, 248, 0.72);
+  will-change: transform;
+}
+
+.parry-ring-overlay.in-good .parry-ring-outer {
+  border-color: #69f0ae;
+  box-shadow: 0 0 22px rgba(105, 240, 174, 0.85);
+}
+
+.parry-ring-overlay.in-perfect .parry-ring-outer {
+  border-color: #ffe066;
+  box-shadow: 0 0 30px rgba(255, 224, 102, 0.98);
+}
+
+.parry-ring-overlay.grade-perfect .parry-ring-target {
+  border-color: #fffbeb;
+  box-shadow: 0 0 36px rgba(255, 224, 102, 1);
+  background: rgba(250, 204, 21, 0.28);
+}
+
+.parry-ring-overlay.grade-good .parry-ring-target {
+  border-color: #69f0ae;
+  box-shadow: 0 0 26px rgba(105, 240, 174, 0.85);
+}
+
+.parry-ring-overlay.grade-miss .parry-ring-target {
+  border-color: #ff8a80;
+  box-shadow: 0 0 22px rgba(255, 138, 128, 0.7);
+}
+
+.parry-ring-core {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  font-size: 28px;
+  filter: drop-shadow(0 2px 8px rgba(0, 0, 0, 0.85));
+}
+
+.parry-ring-label {
+  position: absolute;
+  left: 50%;
+  top: -28px;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  padding: 3px 10px;
+  border-radius: 99px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+  color: #fef9c3;
+  background: rgba(15, 23, 42, 0.92);
+  border: 1.5px solid #facc15;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.65);
+}
+
+.parry-ring-feedback {
+  position: absolute;
+  left: 50%;
+  bottom: -30px;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  font-size: 16px;
+  font-weight: 900;
+  opacity: 0;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.95);
+}
+
+.parry-ring-feedback.visible { opacity: 1; }
+.parry-ring-feedback.grade-perfect { color: #ffe066; }
+.parry-ring-feedback.grade-good { color: #69f0ae; }
+.parry-ring-feedback.grade-miss { color: #ff8a80; }

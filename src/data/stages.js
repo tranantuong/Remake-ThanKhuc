@@ -23,6 +23,7 @@ export const STAGES = [
     rewards: {
       gold: 180,
       exp: 120,
+      starStones: 120,
     },
     enemies: [
       {
@@ -123,6 +124,7 @@ export const STAGES = [
     rewards: {
       gold: 320,
       exp: 220,
+      starStones: 160,
     },
     enemies: [
       {
@@ -153,6 +155,8 @@ export const STAGES = [
         id: 'dark_warden_2',
         name: 'Hắc Vệ Cổ Thành',
         level: 4,
+        isElite: true,
+        maxBreak: 60,
         maxHp: 980,
         hp: 980,
         atk: 112,
@@ -224,6 +228,7 @@ export const STAGES = [
     rewards: {
       gold: 480,
       exp: 340,
+      starStones: 220,
     },
     enemies: [
       {
@@ -255,6 +260,8 @@ export const STAGES = [
         id: 'plague_shaman_3',
         name: 'Vu Sư Chướng Khí',
         level: 5,
+        isElite: true,
+        maxBreak: 60,
         maxHp: 1160,
         hp: 1160,
         atk: 124,
@@ -310,7 +317,7 @@ export const STAGES = [
     subtitle: 'Cổng Vực Thẳm',
     recommendedLevel: 4,
     isBossStage: false,
-    bgKey: 'stage_4',
+    bgKey: 'volcano_sanctum',
     fallbackBgKey: 'stage_1',
     bgFilter: 'hue-rotate(-34deg) saturate(1.28) brightness(0.76) contrast(1.14)',
     bgTint: 'rgba(138, 30, 18, 0.28)',
@@ -327,12 +334,15 @@ export const STAGES = [
     rewards: {
       gold: 680,
       exp: 500,
+      starStones: 300,
     },
     enemies: [
       {
         id: 'hell_warden_4',
         name: 'Vệ Binh Hắc Hỏa',
         level: 5,
+        isElite: true,
+        maxBreak: 60,
         maxHp: 1220,
         hp: 1220,
         atk: 128,
@@ -358,6 +368,8 @@ export const STAGES = [
         id: 'flame_shaman_4',
         name: 'Đại Pháp Sư Dung Nham',
         level: 6,
+        isElite: true,
+        maxBreak: 60,
         maxHp: 1420,
         hp: 1420,
         atk: 140,
@@ -413,7 +425,7 @@ export const STAGES = [
     subtitle: 'Điện Hắc Ám (BOSS)',
     recommendedLevel: 5,
     isBossStage: true,
-    bgKey: 'boss_stage',
+    bgKey: 'volcano_sanctum',
     fallbackBgKey: 'stage_1',
     bgFilter: 'hue-rotate(-48deg) saturate(1.38) brightness(0.65) contrast(1.22)',
     bgTint: 'rgba(122, 12, 46, 0.35)',
@@ -430,6 +442,7 @@ export const STAGES = [
     rewards: {
       gold: 1200,
       exp: 900,
+      starStones: 500,
     },
     enemies: [
       {
@@ -463,6 +476,7 @@ export const STAGES = [
         name: 'Ma Vương Malakor',
         level: 8,
         isBoss: true,
+        maxBreak: 100,
         maxHp: 3400,
         hp: 3400,
         atk: 152,

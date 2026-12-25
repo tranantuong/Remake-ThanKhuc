@@ -1,11 +1,9 @@
-import {
-  ELEMENT_MARK_CONFIG,
-  ELEMENT_META,
-  resolveElementalReaction,
-} from '../data/companions.js';
+import { ELEMENT_META } from '../data/companions.js';
 import {
   BOSS_SPECIAL_SKILLS,
+  BREAK_CONFIG,
   COMBAT_CONSTANTS,
+  DEFENSE_QTE_CONFIG,
   ENEMY_SKILLS,
   QTE_CONFIG,
   getClassSkills,
@@ -26,6 +24,12 @@ const EFFECT_COLORS = {
   superconduct: '#c997ff',
   taunt: '#fbbf24',
   def_buff: '#93c5fd',
+  slow: '#7dd3fc',
+  atk_down: '#60a5fa',
+  atk_buff: '#5eead4',
+  regen: '#4ade80',
+  hp_shield: '#ffe082',
+  broken: '#fde047',
 };
 
 function clamp(val, min, max) {
@@ -79,6 +83,8 @@ export class CombatEngine {
     this.fsm = new BattleStateMachine(BATTLE_STATES.INIT);
     this.callbacks = callbacks;
     this.onQteRequest = callbacks.onQteRequest || null;
+    this.onDefenseQteRequest = callbacks.onDefenseQteRequest || null;
+    this.isDefenseQteAutoSkip = callbacks.isDefenseQteAutoSkip || (() => false);
 
     this.sessionId = 0;
     this.timers = new Set();
@@ -100,7 +106,6 @@ export class CombatEngine {
       totalDamage: 0,
       crits: 0,
       qtePerfects: 0,
-      reactions: 0,
     };
 
     this.fsm.onChange((next, prev, payload) => {
@@ -308,6 +313,7 @@ export class CombatEngine {
     }
 
     this.player.statuses = [];
+    this.player.shieldHp = 0;
     this.player.isDying = false;
     this.player.deathAnimDone = false;
     this.player.deathFade = 1;
@@ -321,12 +327,22 @@ export class CombatEngine {
     this.companion.y = this.player.homeY + (this.companion.followOffsetY ?? -18);
     for (const enemy of this.enemies) {
       enemy.statuses = [];
-      enemy.elementMark = null;
       enemy.chargingSkill = null;
       enemy.isDying = false;
       enemy.deathAnimDone = false;
       enemy.deathFade = 1;
       enemy.impactFlash = 0;
+      enemy.maxBreak =
+        enemy.maxBreak !== undefined
+          ? enemy.maxBreak
+          : enemy.isBoss
+            ? BREAK_CONFIG.bossMaxBreak
+            : enemy.isElite
+              ? BREAK_CONFIG.eliteMaxBreak
+              : 0;
+      enemy.breakPoints = enemy.maxBreak;
+      enemy.isBroken = false;
+      enemy.brokenTurnsRemaining = 0;
       if (typeof enemy.homeX !== 'number') enemy.homeX = enemy.x;
       if (typeof enemy.homeY !== 'number') enemy.homeY = enemy.y;
       this.resetEntityPosition(enemy);
@@ -351,7 +367,6 @@ export class CombatEngine {
       totalDamage: 0,
       crits: 0,
       qtePerfects: 0,
-      reactions: 0,
     };
 
     this.fsm.reset(BATTLE_STATES.INIT);
@@ -377,9 +392,37 @@ export class CombatEngine {
       }
     }
 
-    // Resolve DoTs on player at start of player turn
+    // Resolve DoTs & Regen on player at start of player turn
     const dotLogs = this.processDotEffects(this.player);
-    tickDownStatuses(this.player, ['shield', 'crit_buff', 'evasion_buff', 'armor_break', 'def_buff']);
+    if (this.player.hp > 0) {
+      const regenStatus = getStatus(this.player, 'regen');
+      if (regenStatus) {
+        const healAmt = Math.max(1, Math.round(this.player.maxHp * regenStatus.value));
+        this.player.hp = Math.min(this.player.maxHp, this.player.hp + healAmt);
+        this.emitFloatingText(
+          this.player.x,
+          this.player.y - 166,
+          `TÁI TẠO +${healAmt}`,
+          EFFECT_COLORS.regen,
+          20,
+          { variant: 'heal' }
+        );
+        dotLogs.push(`${this.player.name} hồi ${healAmt} HP (Tái Tạo)`);
+      }
+    }
+    tickDownStatuses(this.player, [
+      'shield',
+      'crit_buff',
+      'evasion_buff',
+      'armor_break',
+      'def_buff',
+      'atk_buff',
+      'regen',
+      'hp_shield',
+    ]);
+    if (!getStatus(this.player, 'hp_shield')) {
+      this.player.shieldHp = 0;
+    }
     for (const troop of this.troops || []) {
       if (troop.hp <= 0 || troop.isDefeated) continue;
       tickDownStatuses(troop, ['shield', 'taunt', 'def_buff']);
@@ -446,100 +489,209 @@ export class CombatEngine {
     this.emitHudSync();
   }
 
-  tickDownElementMark(enemy) {
-    if (!enemy || !enemy.elementMark) return;
-    enemy.elementMark.duration -= 1;
-    if (enemy.elementMark.duration <= 0) {
-      enemy.elementMark = null;
+  applySpiritSelfEffects(selfEffects) {
+    if (!Array.isArray(selfEffects) || selfEffects.length === 0) return;
+    for (const eff of selfEffects) {
+      if (eff.type === 'heal_hero' && this.player && this.player.hp > 0) {
+        const healAmt = Math.max(1, Math.round(this.player.maxHp * eff.value));
+        this.player.hp = Math.min(this.player.maxHp, this.player.hp + healAmt);
+        this.emitFloatingText(
+          this.player.x,
+          this.player.y - 166,
+          `+${healAmt} HP`,
+          EFFECT_COLORS.heal,
+          20,
+          { variant: 'heal' }
+        );
+      } else if (eff.type === 'heal_team') {
+        const allies = [this.player, ...this.getAliveTroops()];
+        for (const ally of allies) {
+          if (!ally || ally.hp <= 0) continue;
+          const healAmt = Math.max(1, Math.round(ally.maxHp * eff.value));
+          ally.hp = Math.min(ally.maxHp, ally.hp + healAmt);
+          this.emitFloatingText(
+            ally.x,
+            ally.y - (ally.headHeight || 150) * ally.scale - 14,
+            `+${healAmt} HP`,
+            EFFECT_COLORS.heal,
+            19,
+            { variant: 'heal' }
+          );
+        }
+      } else if (eff.type === 'hero_rage' && this.player && this.player.hp > 0) {
+        this.player.rage = clamp(this.player.rage + eff.value, 0, this.player.maxRage);
+        this.emitFloatingText(
+          this.player.x,
+          this.player.y - 188,
+          `+${eff.value} NỘ`,
+          '#fde047',
+          19,
+          { variant: 'status' }
+        );
+      } else if (eff.type === 'hero_shield' && this.player && this.player.hp > 0) {
+        upsertStatus(this.player, {
+          type: 'shield',
+          label: eff.label || 'Khiên Thổ',
+          value: eff.value,
+          duration: eff.duration || 1,
+        });
+        this.emitFloatingText(
+          this.player.x,
+          this.player.y - 190,
+          `${(eff.label || 'KHIÊN').toUpperCase()}!`,
+          '#ffe082',
+          18,
+          { variant: 'status' }
+        );
+      } else if (eff.type === 'hero_evasion' && this.player && this.player.hp > 0) {
+        upsertStatus(this.player, {
+          type: 'evasion_buff',
+          label: eff.label || 'Phong Bộ',
+          value: eff.value,
+          duration: eff.duration || 1,
+        });
+        this.emitFloatingText(
+          this.player.x,
+          this.player.y - 190,
+          `${(eff.label || 'NÉ TRÁNH').toUpperCase()}!`,
+          '#5eead4',
+          18,
+          { variant: 'status' }
+        );
+      } else if (eff.type === 'hero_crit' && this.player && this.player.hp > 0) {
+        upsertStatus(this.player, {
+          type: 'crit_buff',
+          label: eff.label || 'Lôi Tốc',
+          value: eff.value,
+          duration: eff.duration || 2,
+        });
+        this.emitFloatingText(
+          this.player.x,
+          this.player.y - 190,
+          `${(eff.label || 'BẠO KÍCH').toUpperCase()}!`,
+          '#d8b4fe',
+          18,
+          { variant: 'status' }
+        );
+      } else if (eff.type === 'hero_hp_shield' && this.player && this.player.hp > 0) {
+        const shieldAmt = Math.max(1, Math.round(this.player.maxHp * eff.value));
+        this.player.shieldHp = Math.max(this.player.shieldHp || 0, shieldAmt);
+        upsertStatus(this.player, {
+          type: 'hp_shield',
+          label: eff.label || 'Khiên Hộ Thể',
+          value: eff.value,
+          duration: eff.duration || 2,
+        });
+        this.emitFloatingText(
+          this.player.x,
+          this.player.y - 192,
+          `KHIÊN +${shieldAmt}`,
+          EFFECT_COLORS.hp_shield,
+          19,
+          { variant: 'status' }
+        );
+      } else if (eff.type === 'hero_atk' && this.player && this.player.hp > 0) {
+        upsertStatus(this.player, {
+          type: 'atk_buff',
+          label: eff.label || 'Tăng Công',
+          value: eff.value,
+          duration: eff.duration || 2,
+        });
+        this.emitFloatingText(
+          this.player.x,
+          this.player.y - 192,
+          `TĂNG CÔNG +${Math.round(eff.value * 100)}%`,
+          EFFECT_COLORS.atk_buff,
+          19,
+          { variant: 'status' }
+        );
+      } else if (eff.type === 'hero_regen' && this.player && this.player.hp > 0) {
+        upsertStatus(this.player, {
+          type: 'regen',
+          label: eff.label || 'Tái Tạo',
+          value: eff.value,
+          duration: eff.duration || 2,
+        });
+        this.emitFloatingText(
+          this.player.x,
+          this.player.y - 192,
+          `TÁI TẠO (${eff.duration || 2}L)`,
+          EFFECT_COLORS.regen,
+          18,
+          { variant: 'status' }
+        );
+      } else if (eff.type === 'cleanse_hero' || eff.type === 'cleanse_team') {
+        const negativeTypes = new Set([
+          'burn',
+          'bleed',
+          'poison',
+          'stun',
+          'freeze',
+          'armor_break',
+          'slow',
+          'atk_down',
+          'superconduct',
+        ]);
+        const allies =
+          eff.type === 'cleanse_team'
+            ? [this.player, ...this.getAliveTroops()]
+            : [this.player];
+        for (const ally of allies) {
+          if (!ally || ally.hp <= 0) continue;
+          if (Array.isArray(ally.statuses)) {
+            ally.statuses = ally.statuses.filter((s) => !negativeTypes.has(s.type));
+          }
+          this.emitFloatingText(
+            ally.x,
+            ally.y - (ally.headHeight || 150) * ally.scale - 34,
+            'THANH TẨY!',
+            '#86efac',
+            18,
+            { variant: 'status' }
+          );
+        }
+      }
     }
   }
 
-  applyElementalHit(enemy, incomingElement, { isUltimate = false } = {}) {
-    if (!incomingElement || !ELEMENT_META[incomingElement] || !enemy || enemy.hp <= 0) {
-      return null;
-    }
-    const meta = ELEMENT_META[incomingElement];
+  applyBreakDamage(enemy, amount) {
+    if (!enemy || enemy.hp <= 0 || !enemy.maxBreak || enemy.maxBreak <= 0) return false;
+    if (enemy.isBroken) return false;
+    const dmg = Math.max(0, Math.round(Number(amount) || 0));
+    if (dmg <= 0) return false;
 
-    if (enemy.elementMark && enemy.elementMark.duration > 0) {
-      const reaction = resolveElementalReaction(enemy.elementMark.element, incomingElement);
-      if (reaction) {
-        enemy.elementMark = null;
-        const sourceAtk = this.player ? this.player.atk : 100;
-        const skillMult = this.player?.skillDamageMultiplier || 1.0;
-        const bonusScale = isUltimate ? 1.18 : 1.0;
-        const reactionDmg = Math.max(
-          COMBAT_CONSTANTS.minDamage,
-          Math.round(sourceAtk * reaction.bonusMultiplier * bonusScale * skillMult)
+    enemy.breakPoints = Math.max(0, (enemy.breakPoints ?? enemy.maxBreak) - dmg);
+    if (enemy.breakPoints <= 0) {
+      enemy.breakPoints = 0;
+      enemy.isBroken = true;
+      enemy.brokenTurnsRemaining = BREAK_CONFIG.brokenStunTurns;
+      if (Array.isArray(enemy.statuses)) {
+        enemy.statuses = enemy.statuses.filter(
+          (s) => s.type !== 'shield' && s.type !== 'def_buff'
         );
-        enemy.hp = Math.max(0, enemy.hp - reactionDmg);
-        this.stats.totalDamage += reactionDmg;
-        this.stats.reactions = (this.stats.reactions || 0) + 1;
-
-        if (enemy.hp > 0 && reaction.statusEffect) {
-          upsertStatus(enemy, reaction.statusEffect);
-        }
-
-        this.emitVfx(
-          reaction.vfxKey,
-          reaction.vfxType,
-          enemy.x,
-          enemy.y,
-          reaction.color,
-          isUltimate ? 1.32 : 1.2,
-          { isReaction: true, isUltimate }
-        );
-        this.emitSfx('reaction', { reactionId: reaction.id, vfxType: reaction.vfxType });
-        this.emitHitstop(40);
-        this.emitShake(8.5, 0.2);
-
-        const topY = enemy.y - (enemy.headHeight || 168) * enemy.scale;
-        this.emitFloatingText(
-          enemy.x,
-          topY - 44,
-          reaction.callout,
-          reaction.color,
-          30,
-          { variant: 'reaction' }
-        );
-        this.emitFloatingText(
-          enemy.x + 28,
-          topY - 14,
-          `-${reactionDmg}`,
-          reaction.color,
-          20,
-          { variant: 'status' }
-        );
-
-        if (enemy.hp <= 0) {
-          this.triggerEntityDeath(enemy);
-          this.emitFloatingText(enemy.x, enemy.y - 84, 'HẠ GỤC!', '#ff8a65', 22, {
-            variant: 'crit',
-          });
-        }
-
-        return { type: 'reaction', reaction, damage: reactionDmg };
       }
-
-      // Same non-reacting element refreshes mark duration
-      enemy.elementMark.duration = ELEMENT_MARK_CONFIG.duration;
-      return { type: 'refresh', element: incomingElement };
+      upsertStatus(enemy, {
+        type: 'broken',
+        label: 'Vỡ Giáp +50%',
+        value: 0.5,
+        duration: BREAK_CONFIG.brokenStunTurns,
+      });
+      this.emitSfx('armorBreak');
+      this.emitFlash('#fff3b0', 0.34, 0.28);
+      this.emitHitstop(85);
+      this.emitShake(14, 0.32);
+      this.emitFloatingText(
+        enemy.x,
+        enemy.y - (enemy.headHeight || 176) * enemy.scale - 48,
+        'PHÁ GIÁP!',
+        '#ffe066',
+        34,
+        { variant: 'reaction' }
+      );
+      this.emitTicker(`💥 PHÁ GIÁP! ${enemy.name} bị choáng 1 lượt và nhận +50% sát thương!`);
+      return true;
     }
-
-    // Apply fresh elemental mark
-    enemy.elementMark = {
-      element: incomingElement,
-      duration: ELEMENT_MARK_CONFIG.duration,
-    };
-    const topY = enemy.y - (enemy.headHeight || 168) * enemy.scale;
-    this.emitFloatingText(
-      enemy.x,
-      topY - 24,
-      `${meta.icon} ${meta.markLabel.toUpperCase()}`,
-      meta.color,
-      17,
-      { variant: 'status' }
-    );
-    return { type: 'mark', element: incomingElement };
+    return false;
   }
 
   canUseSkill(slotIndex) {
@@ -699,11 +851,16 @@ export class CombatEngine {
     const castStats = {
       anyCrit: false,
       totalDealt: 0,
-      triggeredReactions: [],
-      appliedElementEnemies: new Set(),
       appliedEffectsEnemies: new Set(),
       hitCount: 0,
     };
+
+    const baseBreakDmg = isUltimate
+      ? BREAK_CONFIG.breakDamage.ultimate
+      : skill.rageCost > 0
+        ? BREAK_CONFIG.breakDamage.skill
+        : BREAK_CONFIG.breakDamage.basic;
+    const totalBreakForCast = baseBreakDmg + (isPerfect ? BREAK_CONFIG.breakDamage.qtePerfectBonus : 0);
 
     this.executeEntityAttack({
       attacker: this.player,
@@ -729,6 +886,7 @@ export class CombatEngine {
           const result = { damage: hitDamage, isCrit: rawResult.isCrit };
           enemy.hp = Math.max(0, enemy.hp - result.damage);
           enemy.impactFlash = 1.0;
+          this.applyBreakDamage(enemy, Math.round(totalBreakForCast / hits));
           this.gainBossRageOnHit(enemy);
           castStats.totalDealt += result.damage;
           this.stats.totalDamage += result.damage;
@@ -776,20 +934,6 @@ export class CombatEngine {
             { variant: textVariant }
           );
 
-          // Elemental reaction check (once per target per cast)
-          let reactionStatusType = null;
-          if (enemy.hp > 0 && skill.element && !castStats.appliedElementEnemies.has(enemy.id)) {
-            castStats.appliedElementEnemies.add(enemy.id);
-            const elRes = this.applyElementalHit(enemy, skill.element, { isUltimate });
-            if (elRes && elRes.type === 'reaction') {
-              castStats.totalDealt += elRes.damage;
-              reactionStatusType = elRes.reaction.statusEffect?.type || null;
-              if (!castStats.triggeredReactions.includes(elRes.reaction.name)) {
-                castStats.triggeredReactions.push(elRes.reaction.name);
-              }
-            }
-          }
-
           // Apply secondary effects once per enemy per cast
           if (
             enemy.hp > 0 &&
@@ -797,7 +941,7 @@ export class CombatEngine {
             !castStats.appliedEffectsEnemies.has(enemy.id)
           ) {
             castStats.appliedEffectsEnemies.add(enemy.id);
-            this.applyTargetEffects(enemy, skill.effects, qteResult, reactionStatusType);
+            this.applyTargetEffects(enemy, skill.effects, qteResult);
           } else if (enemy.hp <= 0) {
             this.emitFloatingText(
               enemy.x,
@@ -839,12 +983,8 @@ export class CombatEngine {
         this.emitShake(shakeMag, shakeDur);
         this.emitHudSync();
 
-        const reactionSuffix =
-          castStats.triggeredReactions.length > 0
-            ? ` • Phản ứng: ${castStats.triggeredReactions.join(', ')}!`
-            : '';
         const hitSuffix = hits > 1 ? ` (${hitIndex + 1}/${hits} hit)` : '';
-        const summary = `${skill.name}${qteTag}${hitSuffix} gây tổng ${castStats.totalDealt} sát thương${castStats.anyCrit ? ' (BẠO KÍCH!)' : ''}${isLastHit && skill.rageGain > 0 ? ` • +${skill.rageGain} Nộ` : ''}${reactionSuffix}`;
+        const summary = `${skill.name}${qteTag}${hitSuffix} gây tổng ${castStats.totalDealt} sát thương${castStats.anyCrit ? ' (BẠO KÍCH!)' : ''}${isLastHit && skill.rageGain > 0 ? ` • +${skill.rageGain} Nộ` : ''}`;
         this.emitTicker(summary);
       },
       onFinish: () => {
@@ -867,7 +1007,14 @@ export class CombatEngine {
 
     const sid = this.sessionId;
     const comp = this.companion;
-    const targets = this.getAliveEnemies();
+    const preliminaryUlt = comp?.ultimateSkill || {};
+    const isSingle = preliminaryUlt.targetType === 'single';
+    const primaryTarget = this.ensureValidTarget();
+    const targets = isSingle
+      ? primaryTarget
+        ? [primaryTarget]
+        : []
+      : this.getAliveEnemies();
     if (targets.length === 0) return false;
 
     const ult = comp.ultimateSkill || {
@@ -883,16 +1030,41 @@ export class CombatEngine {
       effects: [],
     };
 
+    const scopeLabel = isSingle ? 'đơn mục tiêu' : 'diện rộng';
     this.fsm.transition(BATTLE_STATES.COMPANION_ACTION, { companionSkill: true });
     comp.rage = 0;
+    comp.isAttackingForeground = true;
     this.emitHudSync();
-    this.emitTicker(`${comp.name} kích hoạt Tuyệt Kỹ "${ult.name}" diện rộng!`);
+    this.emitTicker(`${comp.name} kích hoạt Tuyệt Kỹ "${ult.name}" ${scopeLabel}!`);
     this.emitFlash(comp.palette.primary, 0.28, 0.3);
     this.emitSfx('companionUltimate', { element: comp.element, vfxType: ult.vfxType });
 
+    this.emitFloatingText(
+      comp.x,
+      comp.y - 36 - (comp.renderHeight || 198) * 0.55,
+      `✦ ${ult.name.toUpperCase()}!`,
+      comp.palette.accent,
+      25,
+      { variant: 'perfect' }
+    );
+
+    for (const enemy of targets) {
+      if (enemy.hp <= 0) continue;
+      this.emitProjectile({
+        fromX: comp.x + 36,
+        fromY: comp.y - 36,
+        toX: enemy.x,
+        toY: enemy.y - 78 * (enemy.scale || 1),
+        color: ult.vfxColor || comp.palette.primary,
+        secondaryColor: comp.palette.accent || '#ffffff',
+        element: comp.element,
+        duration: 0.28,
+      });
+    }
+
     this.emitGroundDecal({
       x: comp.x,
-      y: comp.y,
+      y: comp.y + 84,
       vfxType: ult.vfxType,
       color: ult.vfxColor || comp.palette.primary,
       scale: 1.15,
@@ -908,16 +1080,21 @@ export class CombatEngine {
         if (!this.isActiveSession(sid)) return;
         let totalDealt = 0;
         let anyCrit = false;
-        const triggeredReactions = [];
 
+        const spiritAtkBonus = Math.round((comp.effectiveStats?.atk || 0) * 0.5);
         const compAttacker = {
-          atk: this.player.atk,
-          critRate: this.player.critRate,
+          atk: this.player.atk + spiritAtkBonus,
+          critRate: this.player.critRate + (comp.effectiveStats?.critRate || 0),
           critDamage: this.player.critDamage,
           skillDamageMultiplier: this.player.skillDamageMultiplier || 1.0,
           statuses: [],
         };
 
+        if (Array.isArray(ult.selfEffects)) {
+          this.applySpiritSelfEffects(ult.selfEffects);
+        }
+
+        const ultBreakDmg = ult.breakDamage || BREAK_CONFIG.breakDamage.companionUltimate;
         for (const enemy of targets) {
           if (enemy.hp <= 0) continue;
           const result = this.calculateDamage(compAttacker, enemy, ult, {
@@ -926,6 +1103,7 @@ export class CombatEngine {
           });
           enemy.hp = Math.max(0, enemy.hp - result.damage);
           enemy.impactFlash = 1.0;
+          this.applyBreakDamage(enemy, ultBreakDmg);
           this.gainBossRageOnHit(enemy);
           totalDealt += result.damage;
           this.stats.totalDamage += result.damage;
@@ -952,24 +1130,11 @@ export class CombatEngine {
             { variant: result.isCrit ? 'crit' : 'normal' }
           );
 
-          let reactionStatusType = null;
-          if (enemy.hp > 0 && ult.element) {
-            const elRes = this.applyElementalHit(enemy, ult.element, { isUltimate: true });
-            if (elRes && elRes.type === 'reaction') {
-              totalDealt += elRes.damage;
-              reactionStatusType = elRes.reaction.statusEffect?.type || null;
-              if (!triggeredReactions.includes(elRes.reaction.name)) {
-                triggeredReactions.push(elRes.reaction.name);
-              }
-            }
-          }
-
           if (enemy.hp > 0 && Array.isArray(ult.effects)) {
             this.applyTargetEffects(
               enemy,
               ult.effects,
-              { grade: 'NONE', multiplier: 1.0 },
-              reactionStatusType
+              { grade: 'NONE', multiplier: 1.0 }
             );
           } else if (enemy.hp <= 0) {
             this.emitFloatingText(enemy.x, enemy.y - 84, 'HẠ GỤC!', '#ff8a65', 22, {
@@ -982,14 +1147,13 @@ export class CombatEngine {
         this.emitHitstop(COMBAT_CONSTANTS.hitFrameHitstopMs);
         this.emitShake(12, 0.28);
 
-        const reactionSuffix =
-          triggeredReactions.length > 0 ? ` • Phản ứng: ${triggeredReactions.join(', ')}!` : '';
         this.emitTicker(
-          `${comp.name} — "${ult.name}" gây tổng ${totalDealt} sát thương diện rộng${reactionSuffix}`
+          `${comp.name} — "${ult.name}" gây tổng ${totalDealt} sát thương ${scopeLabel}!`
         );
         this.emitHudSync();
       },
       onComplete: () => {
+        comp.isAttackingForeground = false;
         if (!this.isActiveSession(sid)) return;
         if (this.getAliveEnemies().length === 0) {
           this.schedule(() => this.checkResult(sid), 380, sid);
@@ -1029,9 +1193,17 @@ export class CombatEngine {
     };
 
     this.emitTicker(`${comp.name} tung "${assist.name}" hỗ trợ lên ${target.name}!`);
+    this.emitFloatingText(
+      comp.x,
+      comp.y - 36 - (comp.renderHeight || 198) * 0.55,
+      `${assist.name}`,
+      comp.palette.accent,
+      17,
+      { variant: 'status' }
+    );
     this.emitProjectile({
-      fromX: comp.x + 28,
-      fromY: comp.y - 108,
+      fromX: comp.x + 36,
+      fromY: comp.y - 36,
       toX: target.x,
       toY: target.y - 78,
       color: assist.vfxColor || comp.palette.primary,
@@ -1050,13 +1222,18 @@ export class CombatEngine {
           return;
         }
 
+        const spiritAtkBonus = Math.round((comp.effectiveStats?.atk || 0) * 0.5);
         const compAttacker = {
-          atk: this.player.atk,
-          critRate: this.player.critRate,
+          atk: this.player.atk + spiritAtkBonus,
+          critRate: this.player.critRate + (comp.effectiveStats?.critRate || 0),
           critDamage: this.player.critDamage,
           skillDamageMultiplier: this.player.skillDamageMultiplier || 1.0,
           statuses: [],
         };
+
+        if (Array.isArray(assist.selfEffects)) {
+          this.applySpiritSelfEffects(assist.selfEffects);
+        }
 
         const result = this.calculateDamage(compAttacker, target, assist, {
           grade: 'NONE',
@@ -1064,6 +1241,7 @@ export class CombatEngine {
         });
         target.hp = Math.max(0, target.hp - result.damage);
         target.impactFlash = 1.0;
+        this.applyBreakDamage(target, assist.breakDamage || BREAK_CONFIG.breakDamage.companionAssist);
         this.gainBossRageOnHit(target);
         this.stats.totalDamage += result.damage;
         if (result.isCrit) this.stats.crits += 1;
@@ -1089,8 +1267,14 @@ export class CombatEngine {
         );
         if (target.hp > 0) {
           target.spritePlayer.play('hurt', { restart: true, returnTo: 'idle' });
+          if (Array.isArray(assist.effects)) {
+            this.applyTargetEffects(target, assist.effects, { grade: 'NONE', multiplier: 1.0 });
+          }
         } else {
           this.triggerEntityDeath(target);
+          this.emitFloatingText(target.x, target.y - 84, 'HẠ GỤC!', '#ff8a65', 22, {
+            variant: 'crit',
+          });
         }
         this.emitShake(4.5, 0.14);
         this.emitFloatingText(
@@ -1102,25 +1286,11 @@ export class CombatEngine {
           { variant: result.isCrit ? 'crit' : 'normal' }
         );
 
-        let reactionText = '';
-        if (target.hp > 0) {
-          const elRes = this.applyElementalHit(target, assist.element, { isUltimate: false });
-          if (elRes && elRes.type === 'reaction') {
-            reactionText = ` • Phản ứng ${elRes.reaction.name}!`;
-          } else if (elRes && elRes.type === 'mark') {
-            reactionText = ` • Áp ${ELEMENT_META[elRes.element].markLabel}`;
-          }
-        } else {
-          this.emitFloatingText(target.x, target.y - 84, 'HẠ GỤC!', '#ff8a65', 22, {
-            variant: 'crit',
-          });
-        }
-
         let rageFullText = '';
         if (prevRage < comp.maxRage && comp.rage >= comp.maxRage) {
           this.emitFloatingText(
             comp.x,
-            comp.y - 138,
+            comp.y - 36 - (comp.renderHeight || 198) * 0.55,
             'NỘ ĐẦY! BẤM [Q]',
             comp.palette.accent,
             20,
@@ -1130,7 +1300,7 @@ export class CombatEngine {
         }
 
         this.emitTicker(
-          `${comp.name} hỗ trợ -${result.damage}${reactionText}${rageFullText}`
+          `${comp.name} hỗ trợ -${result.damage}${rageFullText}`
         );
         this.emitHudSync();
       },
@@ -1234,6 +1404,7 @@ export class CombatEngine {
         const result = this.calculateDamage(troop, target, basic, { grade: 'NONE', multiplier: 1.0 });
         target.hp = Math.max(0, target.hp - result.damage);
         target.impactFlash = 0.85;
+        this.applyBreakDamage(target, BREAK_CONFIG.breakDamage.troopBasic);
         this.gainBossRageOnHit(target);
         this.stats.totalDamage += result.damage;
         if (result.isCrit) this.stats.crits += 1;
@@ -1380,6 +1551,7 @@ export class CombatEngine {
             const res = this.calculateDamage(troop, target, hitSkill, { grade: 'NONE', multiplier: 1.0 });
             target.hp = Math.max(0, target.hp - res.damage);
             target.impactFlash = 0.9;
+            this.applyBreakDamage(target, Math.round(BREAK_CONFIG.breakDamage.troopSkill / hitCount));
             this.gainBossRageOnHit(target);
             this.stats.totalDamage += res.damage;
             if (res.isCrit) this.stats.crits += 1;
@@ -1440,6 +1612,7 @@ export class CombatEngine {
         });
         target.hp = Math.max(0, target.hp - res.damage);
         target.impactFlash = 0.95;
+        this.applyBreakDamage(target, BREAK_CONFIG.breakDamage.troopSkill);
         this.gainBossRageOnHit(target);
         this.stats.totalDamage += res.damage;
         if (res.isCrit) this.stats.crits += 1;
@@ -1460,9 +1633,6 @@ export class CombatEngine {
 
         if (target.hp > 0) {
           target.spritePlayer.play('hurt', { restart: true, returnTo: 'idle' });
-          if (Math.random() < (sk.markChance || 0.4)) {
-            this.applyElementalHit(target, chosenElement, { isUltimate: false });
-          }
         } else {
           this.triggerEntityDeath(target);
           this.emitFloatingText(target.x, target.y - 84, 'HẠ GỤC!', '#ff8a65', 22, { variant: 'crit' });
@@ -1492,7 +1662,7 @@ export class CombatEngine {
     return this.player;
   }
 
-  applyDamageToAlly(target, rawDamage) {
+  applyDamageToAlly(target, rawDamage, { skipRageGain = false } = {}) {
     let remaining = Math.max(1, Math.round(rawDamage));
     let absorbed = 0;
 
@@ -1517,11 +1687,13 @@ export class CombatEngine {
     target.impactFlash = 1.0;
 
     if (target.kind === 'player') {
-      target.rage = clamp(
-        target.rage + COMBAT_CONSTANTS.rageOnHitTaken,
-        0,
-        target.maxRage
-      );
+      if (!skipRageGain) {
+        target.rage = clamp(
+          target.rage + COMBAT_CONSTANTS.rageOnHitTaken,
+          0,
+          target.maxRage
+        );
+      }
       if (target.hp > 0) {
         target.spritePlayer.play('hurt', { restart: true, returnTo: 'idle' });
       } else {
@@ -1584,11 +1756,44 @@ export class CombatEngine {
       return;
     }
 
-    // Check freeze first (elemental reaction)
+    // Check BROKEN (Break Bar shattered -> stunned 1 turn, then refills)
+    if (enemy.isBroken) {
+      const isCharging = Boolean(enemy.isBoss && enemy.chargingSkill);
+      this.emitFloatingText(
+        enemy.x,
+        enemy.y - (enemy.headHeight || 150) * enemy.scale - 14,
+        isCharging ? 'VỠ GIÁP — HOÃN TUYỆT KỸ!' : 'VỠ GIÁP — CHOÁNG!',
+        '#fde047',
+        isCharging ? 22 : 24,
+        { variant: 'reaction' }
+      );
+      this.emitTicker(`${enemy.name} đang VỠ GIÁP, mất lượt tấn công!`);
+      enemy.brokenTurnsRemaining = Math.max(0, (enemy.brokenTurnsRemaining || 1) - 1);
+      if (enemy.brokenTurnsRemaining <= 0) {
+        enemy.isBroken = false;
+        enemy.breakPoints = enemy.maxBreak;
+        if (Array.isArray(enemy.statuses)) {
+          enemy.statuses = enemy.statuses.filter((s) => s.type !== 'broken');
+        }
+        this.emitFloatingText(
+          enemy.x,
+          enemy.y - (enemy.headHeight || 150) * enemy.scale - 44,
+          'HỒI GIÁP!',
+          '#e2e8f0',
+          18,
+          { variant: 'status' }
+        );
+      }
+      tickDownStatuses(enemy, ['stun', 'armor_break', 'superconduct', 'slow', 'atk_down']);
+      this.emitHudSync();
+      this.schedule(() => this.processEnemyQueue(queue, index + 1, sid), 620, sid);
+      return;
+    }
+
+    // Check freeze
     const freezeStatus = getStatus(enemy, 'freeze');
     if (freezeStatus) {
-      tickDownStatuses(enemy, ['freeze', 'stun', 'armor_break', 'superconduct']);
-      this.tickDownElementMark(enemy);
+      tickDownStatuses(enemy, ['freeze', 'stun', 'armor_break', 'superconduct', 'slow', 'atk_down']);
       const isCharging = Boolean(enemy.isBoss && enemy.chargingSkill);
       this.emitFloatingText(
         enemy.x,
@@ -1611,8 +1816,7 @@ export class CombatEngine {
     // Check stun
     const stunStatus = getStatus(enemy, 'stun');
     if (stunStatus) {
-      tickDownStatuses(enemy, ['stun', 'armor_break', 'superconduct']);
-      this.tickDownElementMark(enemy);
+      tickDownStatuses(enemy, ['stun', 'armor_break', 'superconduct', 'slow', 'atk_down']);
       const isCharging = Boolean(enemy.isBoss && enemy.chargingSkill);
       this.emitFloatingText(
         enemy.x,
@@ -1648,73 +1852,15 @@ export class CombatEngine {
       );
       this.emitHudSync();
 
-      this.emitGroundDecal({
-        x: enemy.x,
-        y: enemy.y,
-        vfxType: special.vfxType,
-        color: special.vfxColor || '#ff2e5b',
-        scale: 1.32,
-        isUltimate: true,
-        style: 'magic_circle',
-        duration: 0.72,
-      });
-
       const specialTarget = this.pickEnemyTarget();
-      this.executeEntityAttack({
-        attacker: enemy,
-        target: specialTarget,
-        animState: getSkillAnimState(special),
+      this.executeEnemyStrikeWithDefenseQte({
+        enemy,
+        targetAlly: specialTarget,
         skill: special,
+        isBossSpecial: true,
+        queue,
+        index,
         sid,
-        onHitFrame: () => {
-          if (!this.isActiveSession(sid)) return;
-          const result = this.calculateDamage(enemy, specialTarget, special, {
-            grade: 'NONE',
-            multiplier: 1.0,
-          });
-          const dmgInfo = this.applyDamageToAlly(specialTarget, result.damage);
-
-          this.emitSfx('skill', { vfxType: special.vfxType, isCrit: true, isUltimate: true });
-          this.emitSfx('hit', { isCrit: true });
-          this.emitVfx(
-            special.vfxKey,
-            special.vfxType,
-            specialTarget.x,
-            specialTarget.y,
-            special.vfxColor || '#ff2e5b',
-            1.35,
-            { isCrit: true, isUltimate: true, flipX: true }
-          );
-          this.emitHitstop(COMBAT_CONSTANTS.hitFrameHitstopMs);
-          this.emitShake(13, 0.3);
-          this.emitFloatingText(
-            specialTarget.x,
-            specialTarget.y - 152,
-            dmgInfo.hpDamage > 0 ? `-${dmgInfo.hpDamage}!` : 'ĐỠ ĐÒN!',
-            '#ff4f70',
-            32,
-            { variant: 'crit' }
-          );
-
-          if (specialTarget.hp > 0 && special.effect && Math.random() < special.effect.chance) {
-            upsertStatus(specialTarget, special.effect);
-            this.emitFloatingText(
-              specialTarget.x,
-              specialTarget.y - 188,
-              special.effect.label.toUpperCase(),
-              EFFECT_COLORS[special.effect.type] || '#ff9e80',
-              19
-            );
-          }
-          this.emitHudSync();
-        },
-        onFinish: () => {
-          if (!this.isActiveSession(sid)) return;
-          tickDownStatuses(enemy, ['armor_break', 'superconduct']);
-          this.tickDownElementMark(enemy);
-          this.emitHudSync();
-          this.schedule(() => this.processEnemyQueue(queue, index + 1, sid), 300, sid);
-        },
       });
       return;
     }
@@ -1745,15 +1891,13 @@ export class CombatEngine {
         { variant: 'reaction' }
       );
       this.emitTicker(`⚠ CẢNH BÁO BOSS: ${special.warningText}`);
-      tickDownStatuses(enemy, ['armor_break', 'superconduct']);
-      this.tickDownElementMark(enemy);
+      tickDownStatuses(enemy, ['armor_break', 'superconduct', 'slow', 'atk_down']);
       this.emitHudSync();
       this.schedule(() => this.processEnemyQueue(queue, index + 1, sid), 720, sid);
       return;
     }
 
     const enemySkill = this.pickEnemySkill(enemy.archetype);
-    const enemyAnimState = getSkillAnimState(enemySkill);
     const targetAlly = this.pickEnemyTarget();
     const isTaunted = targetAlly.kind === 'troop' && Boolean(getStatus(targetAlly, 'taunt'));
     this.emitTicker(
@@ -1762,124 +1906,314 @@ export class CombatEngine {
         : `${enemy.name} dùng "${enemySkill.name}" lên ${targetAlly.name}!`
     );
 
-    if (!this.isMeleeAttack(enemy, enemySkill)) {
-      this.emitProjectile({
-        fromX: enemy.x - 36,
-        fromY: enemy.y - 110,
-        toX: targetAlly.x,
-        toY: targetAlly.y - 84,
-        color: enemySkill.vfxColor || '#ff7b3b',
-        secondaryColor: '#fff4d1',
-        element: enemy.element || 'fire',
-        duration: 0.26,
-      });
-    }
-
-    this.emitGroundDecal({
-      x: enemy.x,
-      y: enemy.y,
-      vfxType: enemySkill.vfxType,
-      color: enemySkill.vfxColor,
-      scale: enemy.isBoss ? 1.15 : 0.85,
-      style: enemyAnimState === 'cast' ? 'magic_circle' : null,
-      duration: 0.56,
-    });
-
-    this.executeEntityAttack({
-      attacker: enemy,
-      target: targetAlly,
-      animState: enemyAnimState,
+    this.executeEnemyStrikeWithDefenseQte({
+      enemy,
+      targetAlly,
       skill: enemySkill,
+      isBossSpecial: false,
+      queue,
+      index,
       sid,
-      onHitFrame: () => {
-        if (!this.isActiveSession(sid)) return;
-        if (targetAlly.kind === 'player') {
-          const evBuff = getStatus(this.player, 'evasion_buff');
-          const dodgeChance = Math.min(
-            0.65,
-            (this.player.evasion || 0) + (evBuff ? evBuff.value : 0)
-          );
-          if (Math.random() < dodgeChance) {
+    });
+  }
+
+  executeEnemyStrikeWithDefenseQte({
+    enemy,
+    targetAlly,
+    skill,
+    isBossSpecial,
+    queue,
+    index,
+    sid,
+  }) {
+    const launchStrike = (parryResult) => {
+      if (!this.isActiveSession(sid)) return;
+      const enemyAnimState = getSkillAnimState(skill);
+      let counterKilledEnemy = false;
+      let counterHurtEnemy = false;
+
+      if (isBossSpecial) {
+        this.emitGroundDecal({
+          x: enemy.x,
+          y: enemy.y,
+          vfxType: skill.vfxType,
+          color: skill.vfxColor || '#ff2e5b',
+          scale: 1.32,
+          isUltimate: true,
+          style: 'magic_circle',
+          duration: 0.72,
+        });
+      } else {
+        if (!this.isMeleeAttack(enemy, skill)) {
+          this.emitProjectile({
+            fromX: enemy.x - 36,
+            fromY: enemy.y - 110,
+            toX: targetAlly.x,
+            toY: targetAlly.y - 84,
+            color: skill.vfxColor || '#ff7b3b',
+            secondaryColor: '#fff4d1',
+            element: enemy.element || 'fire',
+            duration: 0.26,
+          });
+        }
+        this.emitGroundDecal({
+          x: enemy.x,
+          y: enemy.y,
+          vfxType: skill.vfxType,
+          color: skill.vfxColor,
+          scale: enemy.isBoss ? 1.15 : 0.85,
+          style: enemyAnimState === 'cast' ? 'magic_circle' : null,
+          duration: 0.56,
+        });
+      }
+
+      this.executeEntityAttack({
+        attacker: enemy,
+        target: targetAlly,
+        animState: enemyAnimState,
+        skill,
+        sid,
+        onHitFrame: () => {
+          if (!this.isActiveSession(sid)) return;
+          const isParryPerfect =
+            targetAlly.kind === 'player' && parryResult?.grade === 'PERFECT';
+          const isParryGood =
+            targetAlly.kind === 'player' && parryResult?.grade === 'GOOD';
+
+          // Normal evasion check only when not actively parrying/guarding
+          if (targetAlly.kind === 'player' && !isParryPerfect && !isParryGood) {
+            const evBuff = getStatus(this.player, 'evasion_buff');
+            const dodgeChance = Math.min(
+              0.65,
+              (this.player.evasion || 0) + (evBuff ? evBuff.value : 0)
+            );
+            if (!isBossSpecial && Math.random() < dodgeChance) {
+              this.emitFloatingText(
+                this.player.x,
+                this.player.y - 168,
+                'NÉ TRÁNH!',
+                '#67e8f9',
+                24,
+                { variant: 'good' }
+              );
+              this.emitTicker(`${this.player.name} nhanh nhẹn né tránh "${skill.name}"!`);
+              if (enemy.isBoss && enemy.hp > 0 && !isBossSpecial) {
+                enemy.rage = clamp(
+                  (enemy.rage || 0) + (enemy.ragePerTurn || 35),
+                  0,
+                  enemy.maxRage || COMBAT_CONSTANTS.maxRage
+                );
+              }
+              this.emitHudSync();
+              return;
+            }
+          }
+
+          const result = this.calculateDamage(enemy, targetAlly, skill, {
+            grade: 'NONE',
+            multiplier: 1.0,
+          });
+
+          if (isParryPerfect) {
+            const pCfg = DEFENSE_QTE_CONFIG.grades.PERFECT;
+            const reducedDmg = Math.max(1, Math.round(result.damage * pCfg.damageMultiplier));
+            const dmgInfo = this.applyDamageToAlly(targetAlly, reducedDmg, {
+              skipRageGain: true,
+            });
+            this.player.rage = clamp(
+              this.player.rage + pCfg.rageGain,
+              0,
+              this.player.maxRage
+            );
+            this.emitSfx('parryPerfect');
+            this.emitVfx('holy_shield', 'shield', this.player.x, this.player.y, '#ffe066', 1.15, {
+              isPerfect: true,
+            });
+            this.emitHitstop(pCfg.hitstopMs);
+            this.emitShake(pCfg.shakeMagnitude, 0.22);
             this.emitFloatingText(
               this.player.x,
-              this.player.y - 168,
-              'NÉ TRÁNH!',
-              '#67e8f9',
-              24,
-              { variant: 'good' }
+              this.player.y - 196,
+              `PARRY! +${pCfg.rageGain} NỘ`,
+              '#ffe066',
+              28,
+              { variant: 'perfect' }
             );
-            this.emitTicker(`${this.player.name} nhanh nhẹn né tránh "${enemySkill.name}"!`);
-            if (enemy.isBoss && enemy.hp > 0) {
-              enemy.rage = clamp(
-                (enemy.rage || 0) + (enemy.ragePerTurn || 35),
-                0,
-                enemy.maxRage || COMBAT_CONSTANTS.maxRage
+            if (dmgInfo.hpDamage > 0) {
+              this.emitFloatingText(
+                this.player.x,
+                this.player.y - 154,
+                `-${dmgInfo.hpDamage}`,
+                '#fde68a',
+                20
               );
             }
-            this.emitHudSync();
-            return;
+
+            // Immediate Counter-Attack (60% ATK) + high Break damage
+            if (enemy.hp > 0 && this.player.hp > 0) {
+              const counterRes = this.calculateDamage(
+                this.player,
+                enemy,
+                { multiplier: pCfg.counterMultiplier },
+                { grade: 'NONE', multiplier: 1.0 }
+              );
+              enemy.hp = Math.max(0, enemy.hp - counterRes.damage);
+              enemy.impactFlash = 1.0;
+              this.stats.totalDamage += counterRes.damage;
+              if (counterRes.isCrit) this.stats.crits += 1;
+              this.applyBreakDamage(enemy, pCfg.counterBreakDamage);
+              this.gainBossRageOnHit(enemy);
+              this.emitVfx('slash_fire', 'slash', enemy.x, enemy.y, '#ffe066', 1.12, {
+                isPerfect: true,
+              });
+              this.emitFloatingText(
+                enemy.x,
+                enemy.y - (enemy.headHeight || 168) * enemy.scale - 22,
+                `PHẢN ĐÒN! -${counterRes.damage}`,
+                '#ffe066',
+                26,
+                { variant: 'crit' }
+              );
+              if (enemy.hp <= 0) {
+                counterKilledEnemy = true;
+                this.emitFloatingText(enemy.x, enemy.y - 84, 'HẠ GỤC!', '#ff8a65', 22, {
+                  variant: 'crit',
+                });
+              } else {
+                counterHurtEnemy = true;
+              }
+              this.emitTicker(
+                `⚡ PARRY HOÀN HẢO! Giảm 80% ST, +15 Nộ & Phản Đòn ${counterRes.damage} ST!`
+              );
+            }
+          } else if (isParryGood) {
+            const gCfg = DEFENSE_QTE_CONFIG.grades.GOOD;
+            const reducedDmg = Math.max(1, Math.round(result.damage * gCfg.damageMultiplier));
+            const dmgInfo = this.applyDamageToAlly(targetAlly, reducedDmg, {
+              skipRageGain: true,
+            });
+            this.player.rage = clamp(
+              this.player.rage + gCfg.rageGain,
+              0,
+              this.player.maxRage
+            );
+            this.emitSfx('parryGood');
+            this.emitVfx('holy_shield', 'shield', this.player.x, this.player.y, '#69f0ae', 0.92);
+            this.emitHitstop(gCfg.hitstopMs);
+            this.emitShake(gCfg.shakeMagnitude, 0.14);
+            this.emitFloatingText(
+              this.player.x,
+              this.player.y - 188,
+              `CHẮN ĐÒN! +${gCfg.rageGain} NỘ`,
+              '#69f0ae',
+              23,
+              { variant: 'good' }
+            );
+            if (dmgInfo.hpDamage > 0) {
+              this.emitFloatingText(
+                this.player.x,
+                this.player.y - 152,
+                `-${dmgInfo.hpDamage}`,
+                '#a7f3d0',
+                20
+              );
+            }
+            this.emitTicker(`🛡 Chắn đòn tốt! Giảm 40% sát thương & hồi +5 Nộ.`);
+          } else {
+            const dmgInfo = this.applyDamageToAlly(targetAlly, result.damage);
+            this.emitSfx('skill', {
+              vfxType: skill.vfxType,
+              isCrit: isBossSpecial || result.isCrit,
+              isUltimate: isBossSpecial,
+            });
+            this.emitSfx('hit', { isCrit: isBossSpecial || result.isCrit });
+            this.emitVfx(
+              skill.vfxKey,
+              skill.vfxType,
+              targetAlly.x,
+              targetAlly.y,
+              skill.vfxColor || '#ff2e5b',
+              isBossSpecial ? 1.35 : 0.95,
+              { isCrit: isBossSpecial || result.isCrit, isUltimate: isBossSpecial, flipX: true }
+            );
+            this.emitHitstop(
+              isBossSpecial || result.isCrit ? COMBAT_CONSTANTS.hitFrameHitstopMs : 60
+            );
+            this.emitShake(isBossSpecial ? 13 : result.isCrit ? 7.5 : 4.5, isBossSpecial ? 0.3 : 0.16);
+            this.emitFloatingText(
+              targetAlly.x,
+              targetAlly.y - (targetAlly.headHeight || 150) * targetAlly.scale - 4,
+              dmgInfo.hpDamage > 0
+                ? isBossSpecial
+                  ? `-${dmgInfo.hpDamage}!`
+                  : `-${dmgInfo.hpDamage}`
+                : 'CHẶN ĐÒN!',
+              isBossSpecial ? '#ff4f70' : '#ff6b6b',
+              isBossSpecial ? 32 : result.isCrit ? 28 : 23,
+              { variant: isBossSpecial || result.isCrit ? 'crit' : 'normal' }
+            );
+
+            if (targetAlly.hp > 0 && skill.effect && Math.random() < skill.effect.chance) {
+              upsertStatus(targetAlly, skill.effect);
+              this.emitFloatingText(
+                targetAlly.x,
+                targetAlly.y - (targetAlly.headHeight || 150) * targetAlly.scale - 32,
+                skill.effect.label.toUpperCase(),
+                EFFECT_COLORS[skill.effect.type] || '#ff9e80',
+                18
+              );
+            }
           }
-        }
 
-        const result = this.calculateDamage(
+          if (enemy.isBoss && enemy.hp > 0 && !isBossSpecial) {
+            enemy.rage = clamp(
+              (enemy.rage || 0) + (enemy.ragePerTurn || 35),
+              0,
+              enemy.maxRage || COMBAT_CONSTANTS.maxRage
+            );
+          }
+
+          this.emitHudSync();
+        },
+        onFinish: () => {
+          if (!this.isActiveSession(sid)) return;
+          if (counterKilledEnemy || enemy.hp <= 0) {
+            this.triggerEntityDeath(enemy);
+          } else if (counterHurtEnemy && enemy.spritePlayer) {
+            enemy.spritePlayer.play('hurt', { restart: true, returnTo: 'idle' });
+          }
+          tickDownStatuses(enemy, ['armor_break', 'superconduct', 'slow', 'atk_down']);
+          this.emitHudSync();
+          this.schedule(
+            () => this.processEnemyQueue(queue, index + 1, sid),
+            isBossSpecial ? 300 : 260,
+            sid
+          );
+        },
+      });
+    };
+
+    if (
+      targetAlly.kind === 'player' &&
+      this.player.hp > 0 &&
+      !this.isDefenseQteAutoSkip() &&
+      typeof this.onDefenseQteRequest === 'function'
+    ) {
+      this.onDefenseQteRequest(
+        {
           enemy,
-          targetAlly,
-          enemySkill,
-          { grade: 'NONE', multiplier: 1.0 }
-        );
-        const dmgInfo = this.applyDamageToAlly(targetAlly, result.damage);
+          enemyName: enemy.name,
+          skillName: skill.name,
+          isBoss: Boolean(enemy.isBoss || isBossSpecial),
+          heroX: this.player.x,
+          heroY: this.player.y,
+        },
+        (parryResult) => launchStrike(parryResult)
+      );
+      return;
+    }
 
-        this.emitSfx('skill', { vfxType: enemySkill.vfxType, isCrit: result.isCrit });
-        this.emitSfx('hit', { isCrit: result.isCrit });
-        this.emitVfx(
-          enemySkill.vfxKey,
-          enemySkill.vfxType,
-          targetAlly.x,
-          targetAlly.y,
-          enemySkill.vfxColor,
-          0.95,
-          { isCrit: result.isCrit, flipX: true }
-        );
-        this.emitHitstop(result.isCrit ? COMBAT_CONSTANTS.hitFrameHitstopMs : 60);
-        this.emitShake(result.isCrit ? 7.5 : 4.5, 0.16);
-        this.emitFloatingText(
-          targetAlly.x,
-          targetAlly.y - (targetAlly.headHeight || 150) * targetAlly.scale - 4,
-          dmgInfo.hpDamage > 0 ? `-${dmgInfo.hpDamage}` : 'CHẶN ĐÒN!',
-          '#ff6b6b',
-          result.isCrit ? 28 : 23,
-          { variant: result.isCrit ? 'crit' : 'normal' }
-        );
-
-        if (targetAlly.hp > 0 && enemySkill.effect && Math.random() < enemySkill.effect.chance) {
-          upsertStatus(targetAlly, enemySkill.effect);
-          this.emitFloatingText(
-            targetAlly.x,
-            targetAlly.y - (targetAlly.headHeight || 150) * targetAlly.scale - 32,
-            enemySkill.effect.label.toUpperCase(),
-            EFFECT_COLORS[enemySkill.effect.type] || '#ff9e80',
-            18
-          );
-        }
-
-        if (enemy.isBoss && enemy.hp > 0) {
-          enemy.rage = clamp(
-            (enemy.rage || 0) + (enemy.ragePerTurn || 35),
-            0,
-            enemy.maxRage || COMBAT_CONSTANTS.maxRage
-          );
-        }
-
-        this.emitHudSync();
-      },
-      onFinish: () => {
-        if (!this.isActiveSession(sid)) return;
-        tickDownStatuses(enemy, ['armor_break', 'superconduct']);
-        this.tickDownElementMark(enemy);
-        this.emitHudSync();
-        this.schedule(() => this.processEnemyQueue(queue, index + 1, sid), 260, sid);
-      },
-    });
+    launchStrike(null);
   }
 
   checkResult(sid) {
@@ -1976,7 +2310,14 @@ export class CombatEngine {
   }
 
   calculateDamage(attacker, defender, skill, qteResult) {
-    const atk = attacker.atk || 60;
+    let atk = attacker.atk || 60;
+    const atkBuff = getStatus(attacker, 'atk_buff');
+    if (atkBuff) atk *= 1 + atkBuff.value;
+    const atkDown = getStatus(attacker, 'atk_down');
+    if (atkDown) atk *= Math.max(0.4, 1 - atkDown.value);
+    const slowDebuff = getStatus(attacker, 'slow');
+    if (slowDebuff) atk *= Math.max(0.55, 1 - slowDebuff.value);
+
     const rawDef = defender.def || 0;
     const defBuff = getStatus(defender, 'def_buff');
     const boostedDef = rawDef * (1 + (defBuff ? defBuff.value : 0));
@@ -1987,7 +2328,7 @@ export class CombatEngine {
       0.85,
       (armorBreak ? armorBreak.value : 0) + (superconduct ? superconduct.value : 0) + armorPen
     );
-    const effectiveDef = boostedDef * (1 - defReduction);
+    const effectiveDef = defender.isBroken ? 0 : boostedDef * (1 - defReduction);
 
     const mitigation =
       COMBAT_CONSTANTS.defMitigationBase / (COMBAT_CONSTANTS.defMitigationBase + effectiveDef);
@@ -2007,9 +2348,13 @@ export class CombatEngine {
       dmg *= attacker.critDamage || 1.6;
     }
 
-    const shield = getStatus(defender, 'shield');
-    if (shield) {
-      dmg *= 1 - shield.value;
+    if (defender.isBroken) {
+      dmg *= BREAK_CONFIG.brokenDamageMultiplier;
+    } else {
+      const shield = getStatus(defender, 'shield');
+      if (shield) {
+        dmg *= 1 - shield.value;
+      }
     }
 
     return {

@@ -1,5 +1,4 @@
 import { STAGE_CONFIG } from '../data/classes.js';
-import { ELEMENT_META } from '../data/companions.js';
 
 const CANVAS_FONT = '"Be Vietnam Pro", "Segoe UI", "Roboto", Arial, sans-serif';
 
@@ -16,6 +15,9 @@ const STATUS_BADGE_MAP = {
   evasion_buff: { icon: '💨', label: 'Ảnh Bộ', color: '#38bdf8', bg: 'rgba(14, 92, 138, 0.84)' },
   taunt: { icon: '🛡', label: 'Khiêu Khích', color: '#fbbf24', bg: 'rgba(146, 64, 14, 0.9)' },
   def_buff: { icon: '🔰', label: '+Thủ', color: '#93c5fd', bg: 'rgba(30, 58, 138, 0.86)' },
+  slow: { icon: '❄️', label: 'Chậm', color: '#7dd3fc', bg: 'rgba(14, 116, 144, 0.86)' },
+  atk_down: { icon: '⬇', label: 'Giảm Công', color: '#60a5fa', bg: 'rgba(30, 64, 175, 0.86)' },
+  broken: { icon: '💥', label: 'Vỡ Giáp +50%', color: '#fde047', bg: 'rgba(133, 77, 14, 0.92)' },
 };
 
 function createAmbientParticles(count = 28) {
@@ -147,6 +149,9 @@ export class BattleRenderer {
     const bgEntry = this.assetLoader && stage ? this.assetLoader.getBackground(stage.bgKey) : null;
     if (bgEntry && bgEntry.loaded && bgEntry.image) {
       ctx.drawImage(bgEntry.image, 0, 0, this.width, this.height);
+      if (stage && stage.bgKey === 'volcano_sanctum') {
+        this.drawVolcanoEmbers(ctx, time);
+      }
       if (stage && stage.isBossStage) {
         this.drawBossStageOverlay(ctx, stage, time);
       }
@@ -177,6 +182,9 @@ export class BattleRenderer {
 
       if (stage.isBossStage) {
         this.drawBossStageOverlay(ctx, stage, time);
+      }
+      if (stage.bgKey === 'volcano_sanctum') {
+        this.drawVolcanoEmbers(ctx, time);
       }
 
       // Subtle atmospheric vignette for tinted stages
@@ -378,6 +386,29 @@ export class BattleRenderer {
     this.drawAmbientMotes(ctx, time);
   }
 
+  drawVolcanoEmbers(ctx, time) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 24; i += 1) {
+      const cycle = (time * (0.28 + (i % 5) * 0.06) + i * 0.13) % 1;
+      const ex = ((i * 89 + Math.sin(time * 1.4 + i) * 34) % this.width + this.width) % this.width;
+      const ey = this.height - cycle * (this.height * 0.72);
+      const r = 1.8 + (i % 3) * 1.2;
+      ctx.globalAlpha = Math.sin(cycle * Math.PI) * 0.72;
+      ctx.fillStyle = i % 3 === 0 ? '#fde047' : i % 2 === 0 ? '#fb923c' : '#ef4444';
+      ctx.beginPath();
+      ctx.arc(ex, ey, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    const lavaGlow = ctx.createLinearGradient(0, this.height - 150, 0, this.height);
+    lavaGlow.addColorStop(0, 'rgba(239, 68, 68, 0)');
+    lavaGlow.addColorStop(1, 'rgba(234, 88, 12, 0.22)');
+    ctx.globalAlpha = 0.7 + 0.2 * Math.sin(time * 2.2);
+    ctx.fillStyle = lavaGlow;
+    ctx.fillRect(0, this.height - 150, this.width, 150);
+    ctx.restore();
+  }
+
   drawBossStageOverlay(ctx, stage, time) {
     const runeColor = (stage && stage.bgPalette && stage.bgPalette.runeGlow) || 'rgba(255, 56, 92, 0.5)';
     ctx.save();
@@ -481,6 +512,12 @@ export class BattleRenderer {
           0.35
         );
       }
+    }
+
+    if (state.companion) {
+      const compShadowR = Math.round((state.companion.renderHeight || 198) * 0.24);
+      const compShadowY = (state.player?.y || 526) - 10;
+      drawShadowEllipse(state.companion.x, compShadowY, compShadowR, Math.round(compShadowR * 0.28), 0.34);
     }
 
     if (Array.isArray(state.troops)) {
@@ -1166,8 +1203,8 @@ export class BattleRenderer {
         offsetX = dir * lunge * (entity.isCompanion ? 20 : 18);
         offsetY = 0;
       } else {
-        offsetX = dir * lunge * (entity.isCompanion ? 44 : 88);
-        offsetY = -lunge * 10;
+        offsetX = dir * lunge * (entity.isCompanion ? 85 : 88);
+        offsetY = -lunge * (entity.isCompanion ? 18 : 10);
         rotation = dir * lunge * 0.08;
         scaleX = 1 + lunge * 0.06;
         scaleY = 1 - lunge * 0.03;
@@ -1175,7 +1212,13 @@ export class BattleRenderer {
     } else if (anim === 'cast') {
       const wave = Math.sin(progress * Math.PI);
       castGlow = wave;
-      if (usingSheet) {
+      if (entity.isCompanion) {
+        offsetX = dir * wave * 165;
+        offsetY = -wave * 32;
+        rotation = dir * wave * 0.14;
+        scaleX = 1 + wave * 0.12;
+        scaleY = 1 + wave * 0.12;
+      } else if (usingSheet) {
         offsetY = -wave * 6;
       } else {
         offsetY = -wave * 14;
@@ -1272,13 +1315,14 @@ export class BattleRenderer {
         this.drawPlayerEquipmentAura(ctx, entity, time);
         this.drawPlayerWings(ctx, entity, state.wingsPlayer, time);
       } else if (entity.isCompanion) {
+        const h = entity.renderHeight || 198;
         const bobY = Math.sin(time * ((Math.PI * 2) / 1.5) + (entity.idlePhase || 0)) * 8;
         const isFull = entity.rage >= entity.maxRage;
         this.drawElementalHalo(
           ctx,
           entity.x,
-          entity.y - 108 * entity.scale + bobY,
-          (isFull ? 58 : 48) * entity.scale,
+          entity.y - 36 * entity.scale + bobY,
+          (isFull ? h * 0.31 : h * 0.26) * entity.scale,
           entity.palette,
           time,
           isFull
@@ -1300,13 +1344,16 @@ export class BattleRenderer {
       if (entity.kind === 'enemy') {
         const isSelected = entity.id === state.selectedEnemyId;
         const headH = entity.headHeight || 168;
-        const displayName = entity.isBoss ? `👑 ${entity.name}` : entity.name;
-        const font = `${isSelected || entity.isBoss ? 700 : 600} ${entity.isBoss ? 14 : 13}px ${CANVAS_FONT}`;
+        const displayName = entity.isBoss
+          ? `👑 ${entity.name}`
+          : entity.isElite
+            ? `✦ ${entity.name}`
+            : entity.name;
+        const font = `${isSelected || entity.isBoss || entity.isElite ? 700 : 600} ${entity.isBoss ? 14 : 13}px ${CANVAS_FONT}`;
         ctx.font = font;
         const textW = Math.ceil(ctx.measureText(displayName).width);
-        const markExtra = entity.elementMark && entity.elementMark.duration > 0 ? 48 : 0;
         const minHalfW = entity.isBoss ? 92 : 58;
-        const halfW = Math.max(minHalfW, Math.ceil(textW / 2) + 12) + markExtra * 0.5;
+        const halfW = Math.max(minHalfW, Math.ceil(textW / 2) + 12);
         const baseBarTopY = Math.max(158, Math.round(coords.y - headH * entity.scale - (entity.isBoss ? 36 : 46)));
         const clampedX = Math.max(halfW + 10, Math.min(this.width - halfW - 10, Math.round(coords.x)));
         enemyOverheads.push({
@@ -1318,7 +1365,10 @@ export class BattleRenderer {
           font,
         });
       } else if (entity.isCompanion) {
-        const labelY = Math.max(130, Math.round(coords.y - 216 * entity.scale));
+        const labelY = Math.max(
+          150,
+          Math.round(coords.y - 36 * entity.scale - (entity.renderHeight || 198) * 0.52 - 14)
+        );
         this.drawCompactLabel(
           ctx,
           entity.name,
@@ -1327,8 +1377,11 @@ export class BattleRenderer {
           entity.palette.accent
         );
         this.drawCompanionRageBar(ctx, entity, Math.round(coords.x), labelY + 7);
-      } else if (entity.kind === 'player' && Array.isArray(entity.statuses)) {
-        const hasShield = entity.statuses.some((s) => s.type === 'shield' && s.duration > 0);
+      } else if (entity.kind === 'player' && (Array.isArray(entity.statuses) || (entity.shieldHp || 0) > 0)) {
+        const hasShield =
+          (Array.isArray(entity.statuses) &&
+            entity.statuses.some((s) => (s.type === 'shield' || s.type === 'hp_shield') && s.duration > 0)) ||
+          (entity.shieldHp || 0) > 0;
         if (hasShield) {
           this.drawPlayerShieldAura(ctx, coords.x, coords.y - 118 * entity.scale, 92 * entity.scale, time);
         }
@@ -1477,7 +1530,7 @@ export class BattleRenderer {
       if (motion.rotation) ctx.rotate(flipX ? -motion.rotation : motion.rotation);
 
       if (entity.isCompanion) {
-        this.drawFallbackCompanion(ctx, entity.palette, time, entity.element);
+        this.drawFallbackCompanion(ctx, entity.palette, time, entity.element, entity.species);
       } else if (entity.isTroop) {
         this.drawFallbackTroop(ctx, entity);
       } else if (entity.kind === 'player') {
@@ -1899,103 +1952,224 @@ export class BattleRenderer {
     }
   }
 
-  drawFallbackCompanion(ctx, pal, time, element = 'fire') {
+  drawFallbackCompanion(ctx, pal, time, element = 'fire', species = 'orb') {
     const bob = Math.sin(time * 4.2) * 4;
     ctx.save();
     ctx.translate(0, -68 + bob);
 
-    // Distinct elemental wings
-    ctx.save();
-    ctx.fillStyle = pal.secondary;
-    ctx.globalAlpha = 0.78;
-    const flap = Math.sin(time * 6.5) * 0.14;
-    if (element === 'ice') {
-      // Crystalline shard wings
-      for (const dir of [-1, 1]) {
-        ctx.save();
-        ctx.scale(dir, 1);
-        ctx.rotate(flap);
-        ctx.beginPath();
-        ctx.moveTo(6, -6);
-        ctx.lineTo(36, -24);
-        ctx.lineTo(28, 2);
-        ctx.lineTo(40, 16);
-        ctx.lineTo(8, 10);
-        ctx.closePath();
-        ctx.fill();
-        ctx.restore();
-      }
-    } else if (element === 'lightning') {
-      // Bolt-shaped wings
-      for (const dir of [-1, 1]) {
-        ctx.save();
-        ctx.scale(dir, 1);
-        ctx.rotate(flap);
-        ctx.beginPath();
-        ctx.moveTo(6, -12);
-        ctx.lineTo(38, -26);
-        ctx.lineTo(22, -4);
-        ctx.lineTo(42, 6);
-        ctx.lineTo(12, 16);
-        ctx.closePath();
-        ctx.fill();
-        ctx.restore();
-      }
-    } else {
-      // Phoenix flame wings
-      for (const dir of [-1, 1]) {
-        ctx.save();
-        ctx.scale(dir, 1);
-        ctx.rotate(flap);
-        ctx.beginPath();
-        ctx.ellipse(24, -6, 22, 11, 0.35, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-      }
-    }
-    ctx.restore();
-
-    // Glowing spirit core
-    const core = ctx.createRadialGradient(0, 0, 4, 0, 0, 36);
-    core.addColorStop(0, '#ffffff');
-    core.addColorStop(0.35, pal.accent);
-    core.addColorStop(0.7, pal.primary);
+    // Ambient halo core shared across bespoke species
+    const core = ctx.createRadialGradient(0, 0, 6, 0, 0, 44);
+    core.addColorStop(0, pal.accent || '#ffffff');
+    core.addColorStop(0.5, `${pal.primary}55`);
     core.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = core;
     ctx.beginPath();
-    ctx.arc(0, 0, 36, 0, Math.PI * 2);
+    ctx.arc(0, 0, 44, 0, Math.PI * 2);
     ctx.fill();
 
-    // Spirit silhouette body
-    ctx.fillStyle = pal.accent;
-    ctx.beginPath();
-    ctx.arc(0, -8, 13, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = pal.primary;
-    ctx.beginPath();
-    ctx.moveTo(-11, 5);
-    ctx.lineTo(11, 5);
-    ctx.lineTo(0, 34);
-    ctx.closePath();
-    ctx.fill();
-
-    // Elemental crown accent
-    ctx.fillStyle = '#fff9db';
-    ctx.beginPath();
-    if (element === 'ice') {
-      ctx.moveTo(-8, -19);
-      ctx.lineTo(0, -32);
-      ctx.lineTo(8, -19);
-    } else if (element === 'lightning') {
-      ctx.moveTo(-6, -20);
-      ctx.lineTo(4, -34);
-      ctx.lineTo(1, -22);
-      ctx.lineTo(9, -22);
-      ctx.lineTo(-1, -12);
+    if (species === 'fox') {
+      // Băng Hồ — crystalline arctic fox with 3 glowing ice tails
+      const sway = Math.sin(time * 5.2) * 0.12;
+      for (const ang of [-0.65, 0, 0.65]) {
+        ctx.save();
+        ctx.translate(-12, 8);
+        ctx.rotate(ang + sway - 0.7);
+        ctx.fillStyle = pal.secondary;
+        ctx.strokeStyle = pal.accent;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.quadraticCurveTo(-18, -28, -6, -42);
+        ctx.quadraticCurveTo(10, -24, 0, 0);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.fillStyle = '#e0f2fe';
+      ctx.strokeStyle = pal.primary;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(2, 6, 17, 13, -0.1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(12, -10, 12, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Pointed fox ears
+      ctx.fillStyle = pal.primary;
+      ctx.beginPath();
+      ctx.moveTo(6, -19);
+      ctx.lineTo(2, -34);
+      ctx.lineTo(13, -22);
+      ctx.moveTo(15, -21);
+      ctx.lineTo(22, -35);
+      ctx.lineTo(23, -16);
+      ctx.fill();
+      ctx.fillStyle = '#083344';
+      ctx.beginPath();
+      ctx.arc(17, -11, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (species === 'golem') {
+      // Thổ Golem — levitating rune-carved boulder guardian
+      const hover = Math.sin(time * 3.1) * 3;
+      ctx.fillStyle = '#57534e';
+      ctx.strokeStyle = pal.primary;
+      ctx.lineWidth = 2.4;
+      // Floating shoulder boulders
+      for (const dir of [-1, 1]) {
+        ctx.beginPath();
+        ctx.roundRect(dir * 26 - 10, -18 + hover * dir * 0.5, 20, 22, 5);
+        ctx.fill();
+        ctx.stroke();
+      }
+      // Main torso stone
+      ctx.fillStyle = '#44403c';
+      ctx.beginPath();
+      ctx.moveTo(-22, -12);
+      ctx.lineTo(-14, -32);
+      ctx.lineTo(14, -32);
+      ctx.lineTo(22, -12);
+      ctx.lineTo(15, 22);
+      ctx.lineTo(-15, 22);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Glowing amber core
+      ctx.fillStyle = '#fde047';
+      ctx.beginPath();
+      ctx.moveTo(0, -14);
+      ctx.lineTo(10, -2);
+      ctx.lineTo(0, 10);
+      ctx.lineTo(-10, -2);
+      ctx.closePath();
+      ctx.fill();
+      // Glowing visor eyes
+      ctx.fillStyle = '#fff5d6';
+      ctx.fillRect(-8, -26, 6, 4);
+      ctx.fillRect(2, -26, 6, 4);
+    } else if (species === 'hawk') {
+      // Phong Ưng — swept emerald-cyan wind falcon
+      const flap = Math.sin(time * 7.2) * 0.22;
+      ctx.strokeStyle = pal.secondary;
+      ctx.lineWidth = 1.8;
+      ctx.globalAlpha = 0.55;
+      ctx.beginPath();
+      ctx.arc(0, 0, 34, time * 1.6, time * 1.6 + Math.PI * 1.3);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      for (const dir of [-1, 1]) {
+        ctx.save();
+        ctx.scale(dir, 1);
+        ctx.rotate(flap);
+        ctx.fillStyle = pal.primary;
+        ctx.strokeStyle = pal.accent;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(4, -2);
+        ctx.quadraticCurveTo(26, -34, 46, -16);
+        ctx.quadraticCurveTo(32, -4, 40, 8);
+        ctx.quadraticCurveTo(18, 4, 4, 8);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.fillStyle = pal.accent;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 11, 17, 0.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fbbf24';
+      ctx.beginPath();
+      ctx.moveTo(9, -12);
+      ctx.lineTo(20, -8);
+      ctx.lineTo(10, -4);
+      ctx.closePath();
+      ctx.fill();
+    } else if (species === 'stag') {
+      // Mộc Lộc — spirit forest stag with glowing antlers
+      ctx.strokeStyle = '#bef264';
+      ctx.lineWidth = 2.6;
+      ctx.lineCap = 'round';
+      for (const dir of [-1, 1]) {
+        ctx.beginPath();
+        ctx.moveTo(dir * 6, -20);
+        ctx.lineTo(dir * 16, -38);
+        ctx.lineTo(dir * 26, -34);
+        ctx.moveTo(dir * 13, -32);
+        ctx.lineTo(dir * 12, -44);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#14532d';
+      ctx.strokeStyle = pal.primary;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(0, 6, 16, 12, -0.1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#dcfce7';
+      ctx.beginPath();
+      ctx.arc(8, -12, 11, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#4ade80';
+      ctx.beginPath();
+      ctx.arc(14, -12, 2.5, 0, Math.PI * 2);
+      ctx.fill();
     } else {
-      ctx.arc(0, -24, 5, 0, Math.PI * 2);
+      // 3★ Elemental Sprites (7 elements)
+      ctx.save();
+      ctx.fillStyle = pal.secondary;
+      ctx.globalAlpha = 0.78;
+      const flap = Math.sin(time * 6.5) * 0.14;
+      for (const dir of [-1, 1]) {
+        ctx.save();
+        ctx.scale(dir, 1);
+        ctx.rotate(flap);
+        ctx.beginPath();
+        if (element === 'ice' || element === 'water') {
+          ctx.moveTo(6, -6);
+          ctx.lineTo(34, -22);
+          ctx.lineTo(26, 2);
+          ctx.lineTo(36, 14);
+          ctx.lineTo(8, 10);
+        } else if (element === 'lightning' || element === 'wind') {
+          ctx.moveTo(6, -12);
+          ctx.lineTo(36, -24);
+          ctx.lineTo(20, -4);
+          ctx.lineTo(40, 6);
+          ctx.lineTo(10, 14);
+        } else if (element === 'earth' || element === 'wood') {
+          ctx.moveTo(8, -10);
+          ctx.lineTo(28, -20);
+          ctx.lineTo(38, -2);
+          ctx.lineTo(30, 14);
+          ctx.lineTo(10, 12);
+        } else {
+          ctx.ellipse(22, -6, 20, 10, 0.35, 0, Math.PI * 2);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.restore();
+
+      ctx.fillStyle = pal.accent;
+      ctx.beginPath();
+      ctx.arc(0, -8, 13, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = pal.primary;
+      ctx.beginPath();
+      ctx.moveTo(-11, 5);
+      ctx.lineTo(11, 5);
+      ctx.lineTo(0, 32);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#fff9db';
+      ctx.beginPath();
+      ctx.arc(0, -23, 4.5, 0, Math.PI * 2);
+      ctx.fill();
     }
-    ctx.fill();
 
     ctx.restore();
   }
@@ -2178,17 +2352,22 @@ export class BattleRenderer {
 
   drawEnemyOverhead(ctx, enemy, x, barTopY, isSelected) {
     const isBoss = Boolean(enemy.isBoss);
-    const barW = isBoss ? 166 : 98;
+    const isElite = !isBoss && Boolean(enemy.isElite);
+    const barW = isBoss ? 166 : isElite ? 116 : 98;
     const barH = isBoss ? 13 : 10;
     const bx = Math.round(x - barW / 2);
     const by = Math.round(barTopY);
     const nameY = by - (isBoss ? 10 : 9);
     const ratio = Math.max(0, Math.min(1, enemy.hp / enemy.maxHp));
-    const displayName = isBoss ? `👑 ${enemy.name}` : enemy.name;
+    const displayName = isBoss
+      ? `👑 ${enemy.name}`
+      : isElite
+        ? `✦ ${enemy.name}`
+        : enemy.name;
 
     ctx.save();
     // Dark backing pill behind enemy name for clarity
-    const font = `${isSelected || isBoss ? 700 : 600} ${isBoss ? 14 : 13}px ${CANVAS_FONT}`;
+    const font = `${isSelected || isBoss || isElite ? 700 : 600} ${isBoss ? 14 : 13}px ${CANVAS_FONT}`;
     ctx.font = font;
     const textW = Math.ceil(ctx.measureText(displayName).width);
     const pillPadX = isBoss ? 10 : 8;
@@ -2200,15 +2379,15 @@ export class BattleRenderer {
     ctx.beginPath();
     ctx.roundRect(pillX, pillY, pillW, pillH, 5);
     ctx.fill();
-    if (isSelected || isBoss) {
-      ctx.strokeStyle = isBoss ? '#ff4d6d' : 'rgba(255, 224, 130, 0.65)';
-      ctx.lineWidth = isBoss ? 1.5 : 1;
+    if (isSelected || isBoss || isElite) {
+      ctx.strokeStyle = isBoss ? '#ff4d6d' : isElite ? '#fde047' : 'rgba(255, 224, 130, 0.65)';
+      ctx.lineWidth = isBoss ? 1.5 : 1.1;
       ctx.stroke();
     }
 
     this.drawCrispText(ctx, displayName, x, nameY, {
       font,
-      fillStyle: isBoss ? '#ffd4dc' : isSelected ? '#ffe082' : '#f5ebd6',
+      fillStyle: isBoss ? '#ffd4dc' : isElite ? '#fef08a' : isSelected ? '#ffe082' : '#f5ebd6',
       strokeStyle: '#000000',
       lineWidth: 2.2,
       textAlign: 'center',
@@ -2277,14 +2456,55 @@ export class BattleRenderer {
       });
     }
 
-    // Boss Rage bar directly under HP bar
+    // Break Bar (White-Gold Armor Bar) directly under HP bar for Boss & Elite
     let bottomAfterBars = by + barH;
+    const maxBreak = Math.max(0, Number(enemy.maxBreak) || 0);
+    if (maxBreak > 0) {
+      const breakVal = Math.max(0, Math.min(maxBreak, Number(enemy.breakPoints ?? maxBreak)));
+      const breakRatio = breakVal / maxBreak;
+      const brH = isBoss ? 7 : 6;
+      const brY = bottomAfterBars + 3;
+      ctx.fillStyle = '#0f172a';
+      ctx.strokeStyle = enemy.isBroken ? '#f59e0b' : '#f8fafc';
+      ctx.lineWidth = enemy.isBroken ? 1.5 : 1.1;
+      ctx.beginPath();
+      ctx.roundRect(bx - 1, brY - 1, barW + 2, brH + 2, 3);
+      ctx.fill();
+      ctx.stroke();
+
+      if (enemy.isBroken) {
+        ctx.fillStyle = 'rgba(245, 158, 11, 0.35)';
+        ctx.beginPath();
+        ctx.roundRect(bx, brY, barW, brH, 2);
+        ctx.fill();
+        this.drawCrispText(ctx, 'VỠ GIÁP!', x, brY + brH / 2 + 0.5, {
+          font: `800 8.5px ${CANVAS_FONT}`,
+          fillStyle: '#fef08a',
+          strokeStyle: '#000000',
+          lineWidth: 1.8,
+          textAlign: 'center',
+          textBaseline: 'middle',
+        });
+      } else if (breakRatio > 0) {
+        const brGrad = ctx.createLinearGradient(bx, brY, bx + barW, brY);
+        brGrad.addColorStop(0, '#f8fafc');
+        brGrad.addColorStop(0.55, '#fef9c3');
+        brGrad.addColorStop(1, '#facc15');
+        ctx.fillStyle = brGrad;
+        ctx.beginPath();
+        ctx.roundRect(bx, brY, Math.max(3, Math.round(barW * breakRatio)), brH, 2);
+        ctx.fill();
+      }
+      bottomAfterBars = brY + brH;
+    }
+
+    // Boss Rage bar directly under Break Bar
     if (isBoss) {
       const rageMax = enemy.maxRage || 100;
       const rageVal = Math.max(0, Math.min(rageMax, enemy.rage || 0));
       const rageRatio = rageVal / rageMax;
       const rH = 6;
-      const rY = by + barH + 4;
+      const rY = bottomAfterBars + 4;
       ctx.fillStyle = '#120816';
       ctx.strokeStyle = rageVal >= rageMax ? '#ffea00' : '#a83c5c';
       ctx.lineWidth = 1.2;
@@ -2304,40 +2524,6 @@ export class BattleRenderer {
         ctx.fill();
       }
       bottomAfterBars = rY + rH;
-    }
-
-    // Elemental Mark badge right next to the HP bar (never overlapping enemy name)
-    if (enemy.elementMark && enemy.elementMark.duration > 0) {
-      const meta = ELEMENT_META[enemy.elementMark.element];
-      if (meta) {
-        const badgeFont = `700 10.5px ${CANVAS_FONT}`;
-        const badgeText = `${meta.icon} ${meta.label} ${enemy.elementMark.duration}`;
-        ctx.font = badgeFont;
-        const bw = Math.ceil(ctx.measureText(badgeText).width) + 12;
-        const bh = 17;
-        let badgeX = bx + barW + 6;
-        if (badgeX + bw > this.width - 8) {
-          badgeX = bx - bw - 6;
-        }
-        const badgeY = Math.round(by + barH / 2 - bh / 2);
-
-        ctx.fillStyle = meta.bgColor || 'rgba(12, 9, 18, 0.9)';
-        ctx.strokeStyle = meta.borderColor || meta.color;
-        ctx.lineWidth = 1.4;
-        ctx.beginPath();
-        ctx.roundRect(badgeX, badgeY, bw, bh, 5);
-        ctx.fill();
-        ctx.stroke();
-
-        this.drawCrispText(ctx, badgeText, badgeX + bw / 2, badgeY + bh / 2 + 0.5, {
-          font: badgeFont,
-          fillStyle: meta.accentColor || '#ffffff',
-          strokeStyle: '#000000',
-          lineWidth: 2,
-          textAlign: 'center',
-          textBaseline: 'middle',
-        });
-      }
     }
 
     // Active status micro-pills below HP/Boss Rage bars

@@ -10,6 +10,17 @@ import {
   getCompanionById,
 } from './data/companions.js';
 import {
+  SPIRIT_LIST,
+  RARITY_META,
+  computeSpiritEffectiveStats,
+  formatStars,
+  getOwnedSpiritIds,
+  getSpiritBreakthrough,
+  getSpiritById,
+  getStarterSpiritForClass,
+  isSpiritOwned,
+} from './data/spirits.js';
+import {
   UPGRADE_CONFIG,
   applyBattleVictoryRewards,
   applySpireVictoryRewards,
@@ -19,6 +30,7 @@ import {
   createDefaultSave,
   executeSpireSweep,
   getUpgradeCost,
+  initializeCreatedCharacterSave,
   loadSaveData,
   persistSaveData,
 } from './data/progression.js';
@@ -29,6 +41,7 @@ import { STAGES, getStageByNumber } from './data/stages.js';
 import { getTroopById, getTroopEffectiveStats } from './data/troops.js';
 import { BATTLE_STATES, MELEE_PHASES } from './engine/stateMachine.js';
 import { CombatEngine } from './engine/combat.js';
+import { executeGachaPull } from './engine/gacha.js';
 import { QteController } from './engine/qte.js';
 import { SoundEngine } from './engine/audio.js';
 import { CityManager } from './engine/cityManager.js';
@@ -38,12 +51,31 @@ import { BattleRenderer } from './ui/renderer.js';
 import { VfxSystem } from './ui/vfx.js';
 import { BattleHud } from './ui/hud.js';
 import { CityView } from './ui/cityView.js';
+import { AstrologyView, renderSpiritVisualHtml } from './ui/astrologyView.js';
+import { getSpiritDataUrl } from './utils/spiritSlicer.js';
+
+const CHAR_CREATE_CLASS_ORDER = ['knight', 'dual_blade', 'archer', 'mage'];
+const RANDOM_HERO_NAMES = [
+  'Thiên Kiếm',
+  'Lôi Đế',
+  'Tinh Linh Vương',
+  'Bạch Ảnh',
+  'Hỏa Phượng',
+  'Phong Sát',
+  'Hàn Nguyệt',
+  'Quang Minh',
+  'Hắc Dạ',
+  'Thần Vũ',
+];
 
 export class GameApp {
   constructor() {
     this.canvas = document.getElementById('battle-canvas');
     this.stageEl = document.getElementById('game-stage');
     this.cityScreenEl = document.getElementById('city-hub-screen');
+    this.charCreateScreenEl = document.getElementById('char-create-screen');
+    this.charCreateCardsEl = document.getElementById('char-create-cards');
+    this.charCreateNameInputEl = document.getElementById('char-create-name-input');
     this.selectScreenEl = document.getElementById('class-select-screen');
     this.battleHudEl = document.getElementById('battle-hud');
     this.classCardsEl = document.getElementById('class-cards');
@@ -55,13 +87,20 @@ export class GameApp {
     this.audio = new SoundEngine();
     this.vfx = new VfxSystem(this.assetLoader);
     this.qte = new QteController();
+    this.autoSkipDefenseQte = false;
+    try {
+      this.autoSkipDefenseQte = window.localStorage.getItem('than_khuc_remake_skip_def_qte') === '1';
+    } catch {
+      this.autoSkipDefenseQte = false;
+    }
 
     this.progress = loadSaveData(
       CLASS_LIST.map((c) => c.id),
-      COMPANION_LIST.map((c) => c.id),
+      SPIRIT_LIST.map((c) => c.id),
       STAGES.length
     );
     this.mode = 'city';
+    this.pendingCreateClassId = 'knight';
     this.currentBattleMode = 'story';
     this.currentSpireFloor = Math.max(1, (this.progress.maxSpireFloor || 0) + 1);
     this.activeCampaignTab = 'story';
@@ -87,7 +126,17 @@ export class GameApp {
       callbacks: {
         getHeroContext: () => this.getCityHeroContext(),
         onOpenCampaign: (tab) => this.openStageMap(tab || this.activeCampaignTab || 'story'),
+        onOpenAstrology: () => this.openAstrologyModal(),
         onCityChanged: () => this.handleCityStateChanged(),
+      },
+    });
+    this.astrologyView = new AstrologyView({
+      audio: this.audio,
+      callbacks: {
+        getProgress: () => this.progress,
+        onPull: (count) => this.handleGachaPull(count),
+        onEquipSpirit: (spiritId) => this.selectOwnedCompanion(spiritId),
+        onClose: () => this.refreshAllUiAfterSpiritChange(),
       },
     });
     this.rafId = null;
@@ -132,6 +181,19 @@ export class GameApp {
         });
         this.syncBattleHud();
       },
+      onDefenseQteRequest: (payload, done) => {
+        this.audio.playParryStart();
+        this.qte.startDefense({
+          ...payload,
+          onFeedback: () => {},
+          onComplete: (parryResult) => {
+            this.syncBattleHud();
+            done(parryResult);
+          },
+        });
+        this.syncBattleHud();
+      },
+      isDefenseQteAutoSkip: () => Boolean(this.autoSkipDefenseQte),
       onVfx: (vfxKey, vfxType, x, y, color, scale, meta) => {
         this.spawnVfx(vfxKey, vfxType, x, y, color, scale, meta);
       },
@@ -170,6 +232,7 @@ export class GameApp {
     });
     this.refreshSelectProgress();
     this.hud.updateAudioButton(this.audio.isMuted());
+    this.hud.updateDefenseQteToggle(this.autoSkipDefenseQte);
     this.hud.updateHudGold(this.progress.gold);
     this.bindEvents();
 
@@ -183,9 +246,14 @@ export class GameApp {
     const summary = await this.assetLoader.loadManifest('./assets/manifest.json');
     this.hud.updateManifestStatus(summary);
     this.cityView.applyLoadedAssets();
+    this.renderCompanionCards();
 
     this.setupBattleEntities(this.selectedClassId, this.currentStageNumber);
-    this.showCityHub();
+    if (!this.progress.characterCreated) {
+      this.showCharacterCreation();
+    } else {
+      this.showCityHub();
+    }
     this.startLoop();
   }
 
@@ -222,17 +290,215 @@ export class GameApp {
     if (this.cityView) this.cityView.handleViewportResize();
   }
 
-  renderClassCards() {
-    this.classCardsEl.innerHTML = '';
+  openAstrologyModal(initialTab = 'summon') {
+    this.audio.unlock();
+    this.audio.playUiClick();
+    this.astrologyView.open(initialTab);
+  }
 
-    for (const cls of CLASS_LIST) {
+  handleGachaPull(count) {
+    const result = executeGachaPull(this.progress, count);
+    if (!result.ok) {
+      return result;
+    }
+    persistSaveData(this.progress);
+    this.refreshAllUiAfterSpiritChange();
+    return result;
+  }
+
+  refreshAllUiAfterSpiritChange() {
+    this.renderClassCards();
+    this.renderCompanionCards();
+    this.hud.populateQuickEquipmentSelects(this.progress, {
+      onChangeClass: (classId) => this.applyQuickClassChange(classId),
+      onChangeCompanion: (compId) => this.applyQuickCompanionChange(compId),
+      onChangeWing: (wingId) => this.applyQuickWingChange(wingId),
+      onChangeWeaponEnhance: (lv) => this.applyQuickWeaponEnhanceChange(lv),
+    });
+    this.refreshSelectProgress();
+    this.hud.updateHudGold(this.progress.gold);
+    this.cityView.updateTopBar();
+    this.cityView.updateMapBadges();
+    this.refreshHeroEquipmentInPlace();
+  }
+
+  selectOwnedCompanion(spiritId) {
+    if (!isSpiritOwned(this.progress, spiritId)) return false;
+    const spirit = getSpiritById(spiritId);
+    this.selectedCompanionId = spirit.id;
+    this.saveProgressPatch({
+      selectedCompanionId: spirit.id,
+      spiritFormation: [spirit.id],
+    });
+    this.highlightSelectedCompanionCard();
+    if (this.mode === 'battle') {
+      const prevRage = this.state.companion ? this.state.companion.rage : spirit.startRage;
+      const nextEntity = this.createCompanionEntity(spirit, prevRage);
+      this.state.companion = nextEntity;
+      this.combat.setCompanion(nextEntity);
+      this.refreshHeroEquipmentInPlace();
+      this.syncBattleHud();
+    } else {
+      this.setupBattleEntities(this.selectedClassId, this.currentStageNumber);
+    }
+    this.renderCompanionCards();
+    this.cityView.updateTopBar();
+    this.cityView.updateMapBadges();
+    return true;
+  }
+
+  showCharacterCreation() {
+    this.combat.abort();
+    this.qte.cancel();
+    this.vfx.clear();
+    this.hitstopTimer = 0;
+    this.hud.hideResultModal();
+    this.hud.hideStageMapModal();
+    this.hud.hideUpgradeModal();
+    this.hud.hideResetConfirmModal();
+    this.cityView.closeBuildingModal();
+    this.astrologyView.modalEl?.classList.add('hidden');
+    this.astrologyView.clearTimers();
+    this.cityView.stopAmbientVfx();
+
+    this.mode = 'create';
+    if (this.cityScreenEl) this.cityScreenEl.classList.add('hidden');
+    this.selectScreenEl.classList.add('hidden');
+    this.battleHudEl.classList.add('hidden');
+    if (this.charCreateScreenEl) this.charCreateScreenEl.classList.remove('hidden');
+
+    this.pendingCreateClassId = 'knight';
+    if (this.charCreateNameInputEl) {
+      this.charCreateNameInputEl.value = '';
+    }
+    this.renderCharCreateCards();
+  }
+
+  renderCharCreateCards() {
+    if (!this.charCreateCardsEl) return;
+    this.charCreateCardsEl.innerHTML = '';
+
+    for (const classId of CHAR_CREATE_CLASS_ORDER) {
+      const cls = CLASSES[classId];
+      if (!cls) continue;
+      const displayName = classId === 'knight' ? 'Hiệp Sĩ' : cls.name;
+      const starterId = getStarterSpiritForClass(classId);
+      const starterSpirit = getSpiritById(starterId);
+      const starterSpriteUrl = getSpiritDataUrl(starterSpirit.id);
+      const starterVisual = starterSpriteUrl
+        ? `<img class="char-starter-spirit-img" src="${starterSpriteUrl}" alt="${starterSpirit.name}" draggable="false" />`
+        : `${starterSpirit.icon} `;
+
       const card = document.createElement('button');
       card.type = 'button';
-      card.className = `class-card${cls.id === this.selectedClassId ? ' selected' : ''}`;
-      card.dataset.classId = cls.id;
+      card.className = `char-create-card${classId === this.pendingCreateClassId ? ' selected' : ''}`;
+      card.dataset.createClassId = classId;
 
       card.innerHTML = `
         <span class="card-selected-badge">ĐÃ CHỌN</span>
+        <div class="char-create-portrait" style="background: radial-gradient(circle at 50% 60%, ${cls.palette.primary}38 0%, rgba(16,12,24,0.92) 78%);">
+          <img src="assets/characters/${cls.spriteKey}_idle.png" alt="${displayName}" draggable="false" />
+        </div>
+        <div class="char-create-head">
+          <span class="char-create-emblem" style="border-color:${cls.palette.accent};color:${cls.palette.accent};">${cls.emblem}</span>
+          <div>
+            <h3>${displayName}</h3>
+            <div class="char-create-role">${cls.role}</div>
+          </div>
+        </div>
+        <div class="card-stats">
+          ${this.renderStatBar('HP', cls.statRatings.hp, cls.baseStats.maxHp, 'linear-gradient(90deg,#a61e26,#f05a3c)')}
+          ${this.renderStatBar('Công', cls.statRatings.atk, cls.baseStats.atk, 'linear-gradient(90deg,#c96f16,#ffca4f)')}
+          ${this.renderStatBar('Thủ', cls.statRatings.def, cls.baseStats.def, 'linear-gradient(90deg,#2d6a9f,#66c2ff)')}
+          ${this.renderStatBar('Bạo', cls.statRatings.crit, `${Math.round(cls.baseStats.critRate * 100)}%`, 'linear-gradient(90deg,#7036b8,#d08cff)')}
+        </div>
+        <div class="char-starter-spirit">
+          <span>Anh Linh khởi đầu (4★):</span>
+          <strong>${starterVisual}${starterSpirit.name}</strong>
+        </div>
+      `;
+
+      card.addEventListener('click', () => {
+        this.audio.unlock();
+        this.audio.playUiClick();
+        this.pendingCreateClassId = classId;
+        const cards = this.charCreateCardsEl.querySelectorAll('.char-create-card');
+        for (const el of cards) {
+          el.classList.toggle('selected', el.dataset.createClassId === classId);
+        }
+      });
+
+      this.charCreateCardsEl.appendChild(card);
+    }
+  }
+
+  confirmCharacterCreation() {
+    this.audio.unlock();
+    const rawName = this.charCreateNameInputEl ? this.charCreateNameInputEl.value : '';
+    const nextSave = initializeCreatedCharacterSave(this.pendingCreateClassId, rawName);
+    this.progress = nextSave;
+    this.cityManager.setProgress(this.progress);
+    persistSaveData(this.progress);
+
+    this.selectedClassId = this.progress.selectedClassId;
+    this.selectedCompanionId = this.progress.selectedCompanionId;
+    this.currentStageNumber = 1;
+    this.currentBattleMode = 'story';
+    this.currentSpireFloor = 1;
+    this.selectedSpireFloor = 1;
+    this.activeCampaignTab = 'story';
+
+    this.renderClassCards();
+    this.renderCompanionCards();
+    this.hud.populateQuickEquipmentSelects(this.progress, {
+      onChangeClass: (classId) => this.applyQuickClassChange(classId),
+      onChangeCompanion: (compId) => this.applyQuickCompanionChange(compId),
+      onChangeWing: (wingId) => this.applyQuickWingChange(wingId),
+      onChangeWeaponEnhance: (lv) => this.applyQuickWeaponEnhanceChange(lv),
+    });
+    this.refreshSelectProgress();
+    this.hud.updateHudGold(this.progress.gold);
+    this.setupBattleEntities(this.selectedClassId, this.currentStageNumber);
+
+    this.audio.playLevelUp();
+    if (this.charCreateScreenEl) this.charCreateScreenEl.classList.add('hidden');
+    this.showCityHub();
+    const starter = getSpiritById(this.selectedCompanionId);
+    this.cityView.showToast(
+      `Chào mừng ${this.progress.heroName}! Nhận 💎 1.200 Tinh Thạch & ${starter.name} (4★) — hãy ghé Đài Tinh Chiêm!`
+    );
+  }
+
+  renderClassCards() {
+    this.classCardsEl.innerHTML = '';
+    const isLocked = Boolean(this.progress.characterCreated);
+    const lockBanner = document.getElementById('class-lock-banner');
+    if (lockBanner) {
+      const currentCls = CLASSES[this.selectedClassId] || CLASSES.knight;
+      const heroLabel = this.progress.heroName || currentCls.name;
+      lockBanner.textContent = isLocked
+        ? `🔒 Nhân vật "${heroLabel}" — Hệ ${currentCls.name} đã khóa cố định (muốn đổi hệ hãy chọn Tạo Nhân Vật Mới)`
+        : 'Chọn hệ nhân vật cho hành trình';
+    }
+
+    for (const cls of CLASS_LIST) {
+      const isSelected = cls.id === this.selectedClassId;
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = `class-card${isSelected ? ' selected' : ''}${isLocked && isSelected ? ' locked-active' : ''}${isLocked && !isSelected ? ' locked-other' : ''}`;
+      card.dataset.classId = cls.id;
+      if (isLocked && !isSelected) {
+        card.disabled = true;
+      }
+
+      const badgeLabel = isLocked
+        ? isSelected
+          ? '🔒 CLASS CỐ ĐỊNH'
+          : '🔒 ĐÃ KHÓA'
+        : 'ĐÃ CHỌN';
+
+      card.innerHTML = `
+        <span class="card-selected-badge${isLocked && !isSelected ? ' locked' : ''}">${badgeLabel}</span>
         <div class="card-top">
           <div class="card-emblem" style="background: radial-gradient(circle, ${cls.palette.primary}44 0%, #171020 80%); border-color: ${cls.palette.accent}; color: ${cls.palette.accent};">
             ${cls.emblem}
@@ -250,27 +516,29 @@ export class GameApp {
           ${this.renderStatBar('Bạo', cls.statRatings.crit, `${Math.round(cls.baseStats.critRate * 100)}%`, 'linear-gradient(90deg,#7036b8,#d08cff)')}
         </div>
         <div class="card-companion">
-          <span>Anh Linh: <strong>${cls.companion.name}</strong></span>
-          <span>Hệ ${cls.companion.elementLabel}</span>
+          <span>${isLocked ? (isSelected ? 'Hệ đang sử dụng' : 'Không thể đổi hệ') : `Anh Linh: ${cls.companion.name}`}</span>
+          <span>${cls.companion.elementLabel}</span>
         </div>
       `;
 
-      card.addEventListener('click', () => {
-        this.audio.unlock();
-        this.audio.playUiClick();
-        this.selectedClassId = cls.id;
-        this.selectedCompanionId =
-          cls.defaultCompanionId ||
-          DEFAULT_COMPANION_BY_CLASS[cls.id] ||
-          this.selectedCompanionId;
-        this.saveProgressPatch({
-          selectedClassId: cls.id,
-          selectedCompanionId: this.selectedCompanionId,
+      if (!isLocked) {
+        card.addEventListener('click', () => {
+          this.audio.unlock();
+          this.audio.playUiClick();
+          this.selectedClassId = cls.id;
+          this.selectedCompanionId =
+            cls.defaultCompanionId ||
+            DEFAULT_COMPANION_BY_CLASS[cls.id] ||
+            this.selectedCompanionId;
+          this.saveProgressPatch({
+            selectedClassId: cls.id,
+            selectedCompanionId: this.selectedCompanionId,
+          });
+          this.highlightSelectedCard();
+          this.highlightSelectedCompanionCard();
+          this.setupBattleEntities(cls.id, this.currentStageNumber);
         });
-        this.highlightSelectedCard();
-        this.highlightSelectedCompanionCard();
-        this.setupBattleEntities(cls.id, this.currentStageNumber);
-      });
+      }
 
       this.classCardsEl.appendChild(card);
     }
@@ -280,33 +548,47 @@ export class GameApp {
     if (!this.companionCardsEl) return;
     this.companionCardsEl.innerHTML = '';
 
-    for (const comp of COMPANION_LIST) {
+    const ownedIds = getOwnedSpiritIds(this.progress);
+    const listIds = ownedIds.length > 0 ? ownedIds : [this.selectedCompanionId];
+
+    for (const id of listIds) {
+      const comp = getSpiritById(id);
+      const bt = getSpiritBreakthrough(this.progress, comp.id);
+      const stats = computeSpiritEffectiveStats(comp, bt);
+      const rarityInfo = RARITY_META[comp.rarity] || RARITY_META[3];
+
       const card = document.createElement('button');
       card.type = 'button';
-      card.className = `companion-card element-${comp.element}${comp.id === this.selectedCompanionId ? ' selected' : ''}`;
+      card.className = `companion-card element-${comp.element} rarity-${comp.rarity}${comp.id === this.selectedCompanionId ? ' selected' : ''}`;
       card.dataset.companionId = comp.id;
 
       card.innerHTML = `
-        <div class="comp-card-icon" style="background: radial-gradient(circle, ${comp.palette.primary}55 0%, #16101e 85%); border-color: ${comp.palette.accent};">
-          ${comp.icon}
+        <div class="comp-card-art">
+          ${renderSpiritVisualHtml(comp, 'select-sm')}
         </div>
         <div class="comp-card-body">
           <div class="comp-card-title-row">
             <span class="comp-card-name">${comp.name}</span>
-            <span class="comp-card-badge">ĐANG CHỌN</span>
+            <span class="rarity-tag rarity-tag-${comp.rarity}">${rarityInfo.code}</span>
+            <span class="comp-card-badge">RA TRẬN</span>
           </div>
-          <div class="comp-card-role">${comp.shortRole}</div>
-          <div class="comp-card-ult">Tuyệt kỹ [Q]: ${comp.ultimateName}</div>
+          <div class="comp-card-stars-row">
+            <span class="comp-stars rarity-${comp.rarity}">${formatStars(comp.rarity)}</span>
+            ${
+              bt > 0
+                ? `<span class="spirit-bt-pill active">Đột phá +${bt}</span>`
+                : `<span class="spirit-bt-pill">ĐP +0/5</span>`
+            }
+          </div>
+          <div class="comp-card-role">+${stats.hp} HP • +${stats.atk} Công • +${stats.def} Thủ</div>
+          <div class="comp-card-ult">[Q]: ${comp.activeSkill.name}</div>
         </div>
       `;
 
       card.addEventListener('click', () => {
         this.audio.unlock();
         this.audio.playUiClick();
-        this.selectedCompanionId = comp.id;
-        this.saveProgressPatch({ selectedCompanionId: comp.id });
-        this.highlightSelectedCompanionCard();
-        this.setupBattleEntities(this.selectedClassId, this.currentStageNumber);
+        this.selectOwnedCompanion(comp.id);
       });
 
       this.companionCardsEl.appendChild(card);
@@ -322,16 +604,26 @@ export class GameApp {
   }
 
   createCompanionEntity(companionData, preserveRage = null) {
-    const spriteKey = companionData.spriteKey || companionData.id;
-    const compAnims = this.assetLoader.getCompanionAnims(spriteKey);
+    const spriteKey = companionData.asset?.spriteKey ?? companionData.spriteKey ?? null;
+    const compAnims = spriteKey ? this.assetLoader.getCompanionAnims(spriteKey) : {};
     const companionSprite = new SpritePlayer(compAnims, 'idle');
+    const breakthrough = getSpiritBreakthrough(this.progress, companionData.id);
+    const effectiveStats = computeSpiritEffectiveStats(companionData, breakthrough);
     const followOffsetX = BATTLE_FORMATION.companion.followOffsetX ?? -112;
     const followOffsetY = BATTLE_FORMATION.companion.followOffsetY ?? -18;
     const anchorX = this.state.player ? this.state.player.x : BATTLE_FORMATION.player.x;
     const anchorY = this.state.player ? this.state.player.y : BATTLE_FORMATION.player.y;
     return {
       id: companionData.id,
+      species: companionData.species || 'orb',
       spriteKey,
+      activeSpriteFilter: null,
+      rarity: companionData.rarity || 3,
+      renderHeight:
+        companionData.renderHeight ||
+        (companionData.rarity === 5 ? 232 : companionData.rarity === 4 ? 198 : 178),
+      breakthrough,
+      effectiveStats,
       kind: 'companion',
       isCompanion: true,
       name: companionData.name,
@@ -341,7 +633,7 @@ export class GameApp {
       ultimateName: companionData.ultimateName,
       assistRageGain: companionData.assistRageGain,
       assistSkill: companionData.assistSkill,
-      ultimateSkill: companionData.ultimateSkill,
+      ultimateSkill: companionData.activeSkill || companionData.ultimateSkill,
       vfxKey: companionData.vfxKey,
       vfxType: companionData.vfxType,
       followOffsetX,
@@ -357,45 +649,6 @@ export class GameApp {
       idlePhase: 1.4,
       spritePlayer: companionSprite,
     };
-  }
-
-  cycleCompanionInBattle() {
-    if (this.mode !== 'battle') return;
-    if (this.combat.state !== BATTLE_STATES.PLAYER_INPUT) {
-      this.hud.setTicker('Chỉ có thể đổi Anh Linh trong lượt của bạn.');
-      return;
-    }
-    const idx = COMPANION_LIST.findIndex((c) => c.id === this.selectedCompanionId);
-    const nextCompData = COMPANION_LIST[(idx + 1) % COMPANION_LIST.length];
-    const currentRage = this.state.companion ? this.state.companion.rage : nextCompData.startRage;
-
-    this.selectedCompanionId = nextCompData.id;
-    this.saveProgressPatch({ selectedCompanionId: nextCompData.id });
-
-    const nextEntity = this.createCompanionEntity(nextCompData, currentRage);
-    this.state.companion = nextEntity;
-    this.combat.setCompanion(nextEntity);
-
-    this.audio.unlock();
-    this.audio.playUiClick();
-    this.vfx.spawnSkillVfx({
-      vfxKey: nextCompData.vfxKey,
-      vfxType: nextCompData.vfxType,
-      x: nextEntity.x,
-      y: nextEntity.y,
-      color: nextCompData.palette.primary,
-      scale: 0.72,
-    });
-    this.spawnFloatingText(
-      nextEntity.x,
-      nextEntity.y - 128,
-      `${nextCompData.icon} ${nextCompData.name}`,
-      nextCompData.palette.accent,
-      18,
-      { variant: 'status' }
-    );
-    this.hud.setTicker(`Đã đổi sang ${nextCompData.name} (Hệ ${nextCompData.elementLabel})!`);
-    this.syncBattleHud();
   }
 
   renderStatBar(label, percent, valueText, gradient) {
@@ -490,6 +743,46 @@ export class GameApp {
       });
     }
 
+    const randomNameBtn = document.getElementById('btn-char-random-name');
+    if (randomNameBtn && this.charCreateNameInputEl) {
+      randomNameBtn.addEventListener('click', () => {
+        this.audio.unlock();
+        this.audio.playUiClick();
+        const name = RANDOM_HERO_NAMES[Math.floor(Math.random() * RANDOM_HERO_NAMES.length)];
+        this.charCreateNameInputEl.value = name;
+      });
+    }
+
+    const confirmCreateBtn = document.getElementById('btn-char-create-confirm');
+    if (confirmCreateBtn) {
+      confirmCreateBtn.addEventListener('click', () => {
+        this.confirmCharacterCreation();
+      });
+    }
+
+    if (this.charCreateNameInputEl) {
+      this.charCreateNameInputEl.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          this.confirmCharacterCreation();
+        }
+      });
+    }
+
+    const openAstroSelectBtn = document.getElementById('btn-open-astrology-select');
+    if (openAstroSelectBtn) {
+      openAstroSelectBtn.addEventListener('click', () => {
+        this.openAstrologyModal('summon');
+      });
+    }
+
+    const compSummonBtn = document.getElementById('btn-comp-summon-shortcut');
+    if (compSummonBtn) {
+      compSummonBtn.addEventListener('click', () => {
+        this.openAstrologyModal('summon');
+      });
+    }
+
     const openUpgradeSelectBtn = document.getElementById('btn-open-upgrade-select');
     if (openUpgradeSelectBtn) {
       openUpgradeSelectBtn.addEventListener('click', () => {
@@ -547,10 +840,38 @@ export class GameApp {
       this.combat.useCompanionSkill();
     });
 
-    const switchCompBtn = document.getElementById('btn-switch-companion');
-    if (switchCompBtn) {
-      switchCompBtn.addEventListener('click', () => {
-        this.cycleCompanionInBattle();
+    const parryToggleBtn = document.getElementById('btn-toggle-defense-qte');
+    if (parryToggleBtn) {
+      parryToggleBtn.addEventListener('click', () => {
+        this.audio.unlock();
+        this.audio.playUiClick();
+        this.autoSkipDefenseQte = !this.autoSkipDefenseQte;
+        try {
+          window.localStorage.setItem(
+            'than_khuc_remake_skip_def_qte',
+            this.autoSkipDefenseQte ? '1' : '0'
+          );
+        } catch {
+          // ignore storage error
+        }
+        this.hud.updateDefenseQteToggle(this.autoSkipDefenseQte);
+        this.hud.setTicker(
+          this.autoSkipDefenseQte
+            ? 'Đã tắt QTE phòng thủ (tự bỏ qua khi quái đánh).'
+            : 'Đã bật QTE phòng thủ (Parry/Counter bằng Space hoặc Click).'
+        );
+      });
+    }
+
+    const parryOverlayEl = document.getElementById('parry-ring-overlay');
+    if (parryOverlayEl) {
+      parryOverlayEl.addEventListener('pointerdown', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        this.audio.unlock();
+        if (this.qte.isActive()) {
+          this.qte.trigger();
+        }
       });
     }
 
@@ -606,6 +927,10 @@ export class GameApp {
     });
 
     window.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && this.astrologyView?.isOpen()) {
+        this.astrologyView.handleEscape();
+        return;
+      }
       if (event.key === 'Escape' && this.cityView.isModalOpen()) {
         this.cityView.closeBuildingModal();
         return;
@@ -667,7 +992,9 @@ export class GameApp {
     this.mode = 'battle';
     this.cityView.stopAmbientVfx();
     if (this.cityScreenEl) this.cityScreenEl.classList.add('hidden');
+    if (this.charCreateScreenEl) this.charCreateScreenEl.classList.add('hidden');
     this.cityView.closeBuildingModal();
+    this.astrologyView.modalEl?.classList.add('hidden');
     this.selectScreenEl.classList.add('hidden');
     this.battleHudEl.classList.remove('hidden');
 
@@ -719,7 +1046,9 @@ export class GameApp {
     this.mode = 'battle';
     this.cityView.stopAmbientVfx();
     if (this.cityScreenEl) this.cityScreenEl.classList.add('hidden');
+    if (this.charCreateScreenEl) this.charCreateScreenEl.classList.add('hidden');
     this.cityView.closeBuildingModal();
+    this.astrologyView.modalEl?.classList.add('hidden');
     this.selectScreenEl.classList.add('hidden');
     this.battleHudEl.classList.remove('hidden');
 
@@ -751,6 +1080,8 @@ export class GameApp {
     this.hud.hideResetConfirmModal();
     this.cityView.closeBuildingModal();
     this.mode = 'city';
+    if (this.charCreateScreenEl) this.charCreateScreenEl.classList.add('hidden');
+    this.astrologyView.modalEl?.classList.add('hidden');
     this.battleHudEl.classList.add('hidden');
     this.selectScreenEl.classList.add('hidden');
     if (this.cityScreenEl) this.cityScreenEl.classList.remove('hidden');
@@ -773,10 +1104,11 @@ export class GameApp {
     this.mode = 'select';
     this.cityView.stopAmbientVfx();
     if (this.cityScreenEl) this.cityScreenEl.classList.add('hidden');
+    if (this.charCreateScreenEl) this.charCreateScreenEl.classList.add('hidden');
     this.battleHudEl.classList.add('hidden');
     this.selectScreenEl.classList.remove('hidden');
-    this.highlightSelectedCard();
-    this.highlightSelectedCompanionCard();
+    this.renderClassCards();
+    this.renderCompanionCards();
     this.refreshSelectProgress();
     this.setupBattleEntities(this.selectedClassId, this.currentStageNumber);
   }
@@ -818,6 +1150,7 @@ export class GameApp {
   }
 
   applyQuickClassChange(classId) {
+    if (this.progress.characterCreated) return;
     if (!CLASSES[classId]) return;
     this.audio.unlock();
     this.audio.playUiClick();
@@ -840,22 +1173,12 @@ export class GameApp {
   }
 
   applyQuickCompanionChange(companionId) {
-    const compData = getCompanionById(companionId);
+    if (!isSpiritOwned(this.progress, companionId)) return;
+    const compData = getSpiritById(companionId);
     if (!compData) return;
     this.audio.unlock();
     this.audio.playUiClick();
-    this.selectedCompanionId = compData.id;
-    this.saveProgressPatch({ selectedCompanionId: compData.id });
-    this.highlightSelectedCompanionCard();
-    if (this.mode === 'battle') {
-      const prevRage = this.state.companion ? this.state.companion.rage : compData.startRage;
-      const nextEntity = this.createCompanionEntity(compData, prevRage);
-      this.state.companion = nextEntity;
-      this.combat.setCompanion(nextEntity);
-      this.syncBattleHud();
-    } else {
-      this.setupBattleEntities(this.selectedClassId, this.currentStageNumber);
-    }
+    this.selectOwnedCompanion(compData.id);
     if (!this.hud.upgradeModalEl.classList.contains('hidden')) {
       this.openUpgradeShop(`Đã đổi Anh Linh sang ${compData.name}!`);
     }
@@ -1062,9 +1385,8 @@ export class GameApp {
 
   performResetSave() {
     clearSaveData();
-    this.progress = createDefaultSave('knight', 'solaris_ignis');
+    this.progress = createDefaultSave('knight', 'stone_golem');
     this.cityManager.setProgress(this.progress);
-    persistSaveData(this.progress);
     this.selectedClassId = this.progress.selectedClassId;
     this.selectedCompanionId = this.progress.selectedCompanionId;
     this.currentStageNumber = 1;
@@ -1074,13 +1396,9 @@ export class GameApp {
     this.activeCampaignTab = 'story';
     this.audio.playUiClick();
     this.hud.syncQuickEquipmentBadges(this.progress);
-    this.highlightSelectedCard();
-    this.highlightSelectedCompanionCard();
     this.setupBattleEntities(this.selectedClassId, this.currentStageNumber);
     this.hud.updateHudGold(this.progress.gold);
-    this.showCityHub();
-    this.cityView.showToast('Đã đặt lại tiến độ game về Lv.1, 0 Vàng, Thành Chính Lv.1.');
-    this.hud.setTicker('Đã đặt lại tiến độ game về Lv.1, 0 Vàng, mở khóa Ải 1.');
+    this.showCharacterCreation();
   }
 
   setupBattleEntities(classId, stageNumber = 1) {
@@ -1171,7 +1489,7 @@ export class GameApp {
     this.state.player = {
       id: cls.id,
       kind: 'player',
-      name: cls.name,
+      name: this.progress.heroName || cls.name,
       archetype: cls.id,
       level: effectiveStats.level,
       x: BATTLE_FORMATION.player.x,
@@ -1254,7 +1572,10 @@ export class GameApp {
         facing: slot.facing || 'left',
         activeSpriteFilter,
         statuses: [],
-        elementMark: null,
+        maxBreak: enemyData.maxBreak ?? (enemyData.isBoss ? 100 : enemyData.isElite ? 60 : 0),
+        breakPoints: enemyData.maxBreak ?? (enemyData.isBoss ? 100 : enemyData.isElite ? 60 : 0),
+        isBroken: false,
+        brokenTurnsRemaining: 0,
         chargingSkill: null,
         idlePhase: 0.9 * (idx + 1),
         spritePlayer: enemySpritePlayer,
@@ -1404,8 +1725,12 @@ export class GameApp {
       this.audio.playCompanionAssist(payload.element);
     } else if (eventName === 'companionUltimate') {
       this.audio.playCompanionUltimate(payload.element);
-    } else if (eventName === 'reaction') {
-      this.audio.playElementalReaction(payload.reactionId);
+    } else if (eventName === 'parryPerfect') {
+      this.audio.playParryPerfect();
+    } else if (eventName === 'parryGood') {
+      this.audio.playParryGood();
+    } else if (eventName === 'armorBreak') {
+      this.audio.playArmorBreak();
     } else if (eventName === 'bossCharge') {
       this.audio.playBossCharge();
     } else if (eventName === 'victory') {

@@ -180,11 +180,13 @@ export function getSpireFloorRewards(floorNumber) {
   const chestGold = Math.round((35 + f * 12) * (isBossFloor ? 2.1 : 1));
   const chestSoul = Math.round((20 + f * 6) * (isBossFloor ? 1.9 : 1));
   const chestName = isBossFloor ? 'Rương Hoàng Kim' : 'Rương Thí Luyện';
+  const starStones = Math.round((40 + f * 5) * (isBossFloor ? 2 : 1));
 
   return {
     gold,
     soul,
     exp,
+    starStones,
     chestName,
     chestGold,
     chestSoul,
@@ -260,6 +262,7 @@ export function generateSpireFloor(floorNumber) {
       name: `${BOSS_NAMES[bossIdx]} (T.${floor})`,
       level: enemyLevel + 2,
       isBoss: true,
+      maxBreak: 100,
       maxHp: bossHp,
       hp: bossHp,
       atk: bossAtk,
@@ -299,11 +302,18 @@ export function generateSpireFloor(floorNumber) {
   } else {
     for (let i = 0; i < 3; i += 1) {
       const picked = ENEMY_POOL[Math.floor(rng() * ENEMY_POOL.length)];
-      enemies.push(createRegularEnemy(picked, i));
+      const created = createRegularEnemy(picked, i);
+      if (floor >= 3 && i === 1) {
+        created.isElite = true;
+        created.maxBreak = 60;
+      }
+      enemies.push(created);
     }
   }
 
   const rewards = getSpireFloorRewards(floor);
+  const useVolcanoBg =
+    floor >= 20 || (isBossFloor && floor >= 10) || Math.floor((floor - 1) / 10) % 4 === 3;
 
   return {
     id: `spire_floor_${floor}`,
@@ -315,7 +325,7 @@ export function generateSpireFloor(floorNumber) {
     recommendedLevel: enemyLevel,
     isBossStage: isBossFloor,
     difficultyIndex,
-    bgKey: 'stage_1',
+    bgKey: useVolcanoBg ? 'volcano_sanctum' : 'stage_1',
     fallbackBgKey: 'stage_1',
     bgFilter: theme.bgFilter,
     bgTint: theme.bgTint,
@@ -341,7 +351,7 @@ export function getSpireSweepStatus(progress, now = Date.now()) {
       paidRemaining: SPIRE_CONFIG.maxPaidSweepsPerDay,
       maxPaidPerDay: SPIRE_CONFIG.maxPaidSweepsPerDay,
       targetFloor: 0,
-      rewards: { gold: 0, soul: 0, exp: 0, chestCount: 0 },
+      rewards: { gold: 0, soul: 0, exp: 0, starStones: 0, chestCount: 0 },
       reason: 'Hãy vượt qua Tầng 1 để mở khóa tính năng Càn Quét!',
     };
   }
@@ -360,11 +370,13 @@ export function getSpireSweepStatus(progress, now = Date.now()) {
   let totalGold = 0;
   let totalSoul = 0;
   let totalExp = 0;
+  let totalStarStones = 0;
   for (let floor = 1; floor <= maxFloor; floor += 1) {
     const rw = getSpireFloorRewards(floor);
     totalGold += Math.round(rw.totalGold * SPIRE_CONFIG.sweepRewardFactor);
     totalSoul += Math.round(rw.totalSoul * SPIRE_CONFIG.sweepRewardFactor);
     totalExp += Math.round(rw.exp * SPIRE_CONFIG.sweepRewardFactor);
+    totalStarStones += Math.round((rw.starStones || 0) * SPIRE_CONFIG.sweepRewardFactor);
   }
 
   const canAfford = isFree || (progress?.gold || 0) >= costGold;
@@ -390,6 +402,7 @@ export function getSpireSweepStatus(progress, now = Date.now()) {
       gold: totalGold,
       soul: totalSoul,
       exp: totalExp,
+      starStones: totalStarStones,
       chestCount: maxFloor,
     },
     reason,

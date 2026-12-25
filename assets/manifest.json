@@ -9,6 +9,11 @@
       "src": "assets/bg/city_hub.png?v=4",
       "width": 1920,
       "height": 1080
+    },
+    "volcano_sanctum": {
+      "src": "assets/backgrounds/volcano_sanctum.png",
+      "width": 1920,
+      "height": 1080
     }
   },
   "buildings": {
@@ -238,53 +243,30 @@
       }
     }
   },
-  "companions": {
-    "fire_dragon": {
-      "idle": {
-        "src": "assets/spirits/fire_dragon.png",
-        "frameWidth": 512,
-        "frameHeight": 512,
-        "frameCount": 1,
-        "fps": 1,
-        "loop": true,
-        "hitFrame": -1,
-        "anchorX": 0.5,
-        "anchorY": 0.5,
-        "offsetY": -108,
-        "renderHeight": 158
-      }
+  "spiritSheets": {
+    "spirits_3star": {
+      "src": "assets/spirits/spirits_3star_sheet.png",
+      "rows": 2,
+      "cols": 4,
+      "width": 2688,
+      "height": 1512
     },
-    "water_shark": {
-      "idle": {
-        "src": "assets/spirits/water_shark.png",
-        "frameWidth": 512,
-        "frameHeight": 512,
-        "frameCount": 1,
-        "fps": 1,
-        "loop": true,
-        "hitFrame": -1,
-        "anchorX": 0.5,
-        "anchorY": 0.5,
-        "offsetY": -108,
-        "renderHeight": 152
-      }
+    "spirits_4star": {
+      "src": "assets/spirits/spirits_4star_sheet.png",
+      "rows": 2,
+      "cols": 3,
+      "width": 2688,
+      "height": 1512
     },
-    "thunder_bird": {
-      "idle": {
-        "src": "assets/spirits/thunder_bird.png",
-        "frameWidth": 512,
-        "frameHeight": 512,
-        "frameCount": 1,
-        "fps": 1,
-        "loop": true,
-        "hitFrame": -1,
-        "anchorX": 0.5,
-        "anchorY": 0.5,
-        "offsetY": -108,
-        "renderHeight": 164
-      }
+    "spirits_5star": {
+      "src": "assets/spirits/spirits_5star_sheet.png",
+      "rows": 1,
+      "cols": 3,
+      "width": 2688,
+      "height": 1512
     }
   },
+  "companions": {},
   "wings": {
     "angel_gold": {
       "src": "assets/wings/angel_gold.png",
