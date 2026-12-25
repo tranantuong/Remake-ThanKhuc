@@ -609,10 +609,10 @@ export class GameApp {
     const companionSprite = new SpritePlayer(compAnims, 'idle');
     const breakthrough = getSpiritBreakthrough(this.progress, companionData.id);
     const effectiveStats = computeSpiritEffectiveStats(companionData, breakthrough);
-    const followOffsetX = BATTLE_FORMATION.companion.followOffsetX ?? -112;
-    const followOffsetY = BATTLE_FORMATION.companion.followOffsetY ?? -18;
-    const anchorX = this.state.player ? this.state.player.x : BATTLE_FORMATION.player.x;
-    const anchorY = this.state.player ? this.state.player.y : BATTLE_FORMATION.player.y;
+    const followOffsetX = BATTLE_FORMATION.companion.followOffsetX ?? 80;
+    const followOffsetY = BATTLE_FORMATION.companion.followOffsetY ?? 22;
+    const anchorX = this.state.player ? (this.state.player.homeX ?? this.state.player.x) : BATTLE_FORMATION.player.x;
+    const anchorY = this.state.player ? (this.state.player.homeY ?? this.state.player.y) : BATTLE_FORMATION.player.y;
     return {
       id: companionData.id,
       species: companionData.species || 'orb',
@@ -621,7 +621,7 @@ export class GameApp {
       rarity: companionData.rarity || 3,
       renderHeight:
         companionData.renderHeight ||
-        (companionData.rarity === 5 ? 232 : companionData.rarity === 4 ? 198 : 178),
+        (companionData.rarity === 5 ? 118 : companionData.rarity === 4 ? 113 : 108),
       breakthrough,
       effectiveStats,
       kind: 'companion',
@@ -1879,8 +1879,10 @@ export class GameApp {
     }
     if (this.state.companion) {
       if (this.state.player) {
-        const targetX = this.state.player.x + (this.state.companion.followOffsetX ?? -112);
-        const targetY = this.state.player.y + (this.state.companion.followOffsetY ?? -18);
+        const anchorX = this.state.player.homeX ?? this.state.player.x;
+        const anchorY = this.state.player.homeY ?? this.state.player.y;
+        const targetX = anchorX + (this.state.companion.followOffsetX ?? 80);
+        const targetY = anchorY + (this.state.companion.followOffsetY ?? 22);
         const followLerp = 1 - Math.exp(-9.5 * dt);
         this.state.companion.x += (targetX - this.state.companion.x) * followLerp;
         this.state.companion.y += (targetY - this.state.companion.y) * followLerp;

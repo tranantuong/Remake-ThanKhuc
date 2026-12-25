@@ -91,7 +91,7 @@ export const LEGACY_DEFAULT_OWNED_IDS = [
 
 function buildSpirit(data) {
   const rarityInfo = RARITY_META[data.rarity] || RARITY_META[3];
-  const renderHeight = data.rarity === 5 ? 232 : data.rarity === 4 ? 198 : 178;
+  const renderHeight = data.rarity === 5 ? 118 : data.rarity === 4 ? 113 : 108;
   return {
     ...data,
     rarityLabel: rarityInfo.label,

@@ -515,9 +515,9 @@ export class BattleRenderer {
     }
 
     if (state.companion) {
-      const compShadowR = Math.round((state.companion.renderHeight || 198) * 0.24);
-      const compShadowY = (state.player?.y || 526) - 10;
-      drawShadowEllipse(state.companion.x, compShadowY, compShadowR, Math.round(compShadowR * 0.28), 0.34);
+      const compShadowR = Math.round((state.companion.renderHeight || 113) * 0.34);
+      const compShadowY = state.companion.y + 3;
+      drawShadowEllipse(state.companion.x, compShadowY, compShadowR, Math.round(compShadowR * 0.28), 0.46);
     }
 
     if (Array.isArray(state.troops)) {
@@ -1260,12 +1260,12 @@ export class BattleRenderer {
       rotation += dir * 0.04;
     }
 
-    // Continuous rhythmic ~1.5s sine hovering (amplitude 8px) for spirit companion
+    // Continuous rhythmic ~1.5s sine hovering (amplitude 4.5px) for spirit companion
     if (entity.isCompanion) {
       const phase = entity.idlePhase || 0;
-      const bobY = Math.sin(time * ((Math.PI * 2) / 1.5) + phase) * 8;
+      const bobY = Math.sin(time * ((Math.PI * 2) / 1.5) + phase) * 4.5;
       offsetY += bobY;
-      rotation += Math.sin(time * 2.1 + phase) * 0.03;
+      rotation += Math.sin(time * 2.1 + phase) * 0.025;
     }
 
     return { offsetX, offsetY, scaleX, scaleY, flash, castGlow, rotation, alpha };
@@ -1289,7 +1289,6 @@ export class BattleRenderer {
 
     const zRank = (e) => {
       if (e.isAttackingForeground) return 2;
-      if (e.isCompanion) return 1.2;
       return 0;
     };
     list.sort((a, b) => zRank(a) - zRank(b) || a.y - b.y);
@@ -1315,14 +1314,14 @@ export class BattleRenderer {
         this.drawPlayerEquipmentAura(ctx, entity, time);
         this.drawPlayerWings(ctx, entity, state.wingsPlayer, time);
       } else if (entity.isCompanion) {
-        const h = entity.renderHeight || 198;
-        const bobY = Math.sin(time * ((Math.PI * 2) / 1.5) + (entity.idlePhase || 0)) * 8;
+        const h = entity.renderHeight || 113;
+        const bobY = Math.sin(time * ((Math.PI * 2) / 1.5) + (entity.idlePhase || 0)) * 4.5;
         const isFull = entity.rage >= entity.maxRage;
         this.drawElementalHalo(
           ctx,
           entity.x,
-          entity.y - 36 * entity.scale + bobY,
-          (isFull ? h * 0.31 : h * 0.26) * entity.scale,
+          entity.y - Math.round(h * 0.45 * entity.scale) + bobY,
+          (isFull ? h * 0.42 : h * 0.34) * entity.scale,
           entity.palette,
           time,
           isFull
@@ -1365,18 +1364,17 @@ export class BattleRenderer {
           font,
         });
       } else if (entity.isCompanion) {
-        const labelY = Math.max(
-          150,
-          Math.round(coords.y - 36 * entity.scale - (entity.renderHeight || 198) * 0.52 - 14)
-        );
-        this.drawCompactLabel(
-          ctx,
-          entity.name,
-          Math.round(coords.x),
-          labelY,
-          entity.palette.accent
-        );
-        this.drawCompanionRageBar(ctx, entity, Math.round(coords.x), labelY + 7);
+        const barY = Math.round(coords.y + 6);
+        const nameY = barY + 17;
+        const headY = Math.round(coords.y - (entity.renderHeight || 113) * entity.scale - 8);
+        this.drawCompanionRageBar(ctx, entity, Math.round(coords.x), barY, headY);
+        this.drawCrispText(ctx, entity.name, Math.round(coords.x), nameY, {
+          font: `700 11px ${CANVAS_FONT}`,
+          fillStyle: entity.palette.accent || '#ffe082',
+          strokeStyle: '#000000',
+          lineWidth: 2.2,
+          textAlign: 'center',
+        });
       } else if (entity.kind === 'player' && (Array.isArray(entity.statuses) || (entity.shieldHp || 0) > 0)) {
         const hasShield =
           (Array.isArray(entity.statuses) &&
@@ -1953,9 +1951,10 @@ export class BattleRenderer {
   }
 
   drawFallbackCompanion(ctx, pal, time, element = 'fire', species = 'orb') {
-    const bob = Math.sin(time * 4.2) * 4;
+    const bob = Math.sin(time * 4.2) * 3;
     ctx.save();
-    ctx.translate(0, -68 + bob);
+    ctx.translate(0, -48 + bob);
+    ctx.scale(0.65, 0.65);
 
     // Ambient halo core shared across bespoke species
     const core = ctx.createRadialGradient(0, 0, 6, 0, 0, 44);
@@ -2174,8 +2173,8 @@ export class BattleRenderer {
     ctx.restore();
   }
 
-  drawCompanionRageBar(ctx, companion, x, y) {
-    const barW = 76;
+  drawCompanionRageBar(ctx, companion, x, y, readyY = null) {
+    const barW = 72;
     const barH = 6;
     const bx = Math.round(x - barW / 2);
     const by = Math.round(y);
@@ -2202,7 +2201,8 @@ export class BattleRenderer {
     }
 
     if (isFull) {
-      this.drawCrispText(ctx, 'SẴN SÀNG [Q]', x, y - 25, {
+      const textY = readyY !== null ? readyY : y - 25;
+      this.drawCrispText(ctx, 'SẴN SÀNG [Q]', x, textY, {
         font: `800 10.5px ${CANVAS_FONT}`,
         fillStyle: companion.palette.accent,
         strokeStyle: '#000000',

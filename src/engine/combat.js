@@ -284,8 +284,8 @@ export class CombatEngine {
       this.resetEntityPosition(enemy);
     }
     if (this.companion && this.player && typeof this.player.homeX === 'number') {
-      this.companion.x = this.player.homeX + (this.companion.followOffsetX ?? -112);
-      this.companion.y = this.player.homeY + (this.companion.followOffsetY ?? -18);
+      this.companion.x = this.player.homeX + (this.companion.followOffsetX ?? 80);
+      this.companion.y = this.player.homeY + (this.companion.followOffsetY ?? 22);
     }
   }
 
@@ -323,8 +323,8 @@ export class CombatEngine {
     this.resetEntityPosition(this.player);
     this.companion.statuses = [];
     this.companion.impactFlash = 0;
-    this.companion.x = this.player.homeX + (this.companion.followOffsetX ?? -112);
-    this.companion.y = this.player.homeY + (this.companion.followOffsetY ?? -18);
+    this.companion.x = this.player.homeX + (this.companion.followOffsetX ?? 80);
+    this.companion.y = this.player.homeY + (this.companion.followOffsetY ?? 22);
     for (const enemy of this.enemies) {
       enemy.statuses = [];
       enemy.chargingSkill = null;
@@ -1041,7 +1041,7 @@ export class CombatEngine {
 
     this.emitFloatingText(
       comp.x,
-      comp.y - 36 - (comp.renderHeight || 198) * 0.55,
+      comp.y - (comp.renderHeight || 113) - 6,
       `✦ ${ult.name.toUpperCase()}!`,
       comp.palette.accent,
       25,
@@ -1195,15 +1195,15 @@ export class CombatEngine {
     this.emitTicker(`${comp.name} tung "${assist.name}" hỗ trợ lên ${target.name}!`);
     this.emitFloatingText(
       comp.x,
-      comp.y - 36 - (comp.renderHeight || 198) * 0.55,
+      comp.y - (comp.renderHeight || 113) - 6,
       `${assist.name}`,
       comp.palette.accent,
       17,
       { variant: 'status' }
     );
     this.emitProjectile({
-      fromX: comp.x + 36,
-      fromY: comp.y - 36,
+      fromX: comp.x + 28,
+      fromY: comp.y - Math.round((comp.renderHeight || 113) * 0.48),
       toX: target.x,
       toY: target.y - 78,
       color: assist.vfxColor || comp.palette.primary,
@@ -1290,7 +1290,7 @@ export class CombatEngine {
         if (prevRage < comp.maxRage && comp.rage >= comp.maxRage) {
           this.emitFloatingText(
             comp.x,
-            comp.y - 36 - (comp.renderHeight || 198) * 0.55,
+            comp.y - (comp.renderHeight || 113) - 6,
             'NỘ ĐẦY! BẤM [Q]',
             comp.palette.accent,
             20,
