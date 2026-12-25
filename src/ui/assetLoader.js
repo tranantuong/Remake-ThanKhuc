@@ -1,5 +1,9 @@
 import { SPIRIT_LIST } from '../data/spirits.js';
 import { getSpiritSpriteEntry, preloadSpiritSprites } from '../utils/spiritSlicer.js';
+import {
+  getAssimilationSprite,
+  preloadAssimilationSprites,
+} from '../utils/assimilationSlicer.js';
 
 const EMPTY_ASSET_ENTRY = Object.freeze({
   loaded: false,
@@ -129,9 +133,11 @@ export class AssetLoader {
     queueAnimCategory(this.manifest.troops, this.troops);
 
     const spiritTask = preloadSpiritSprites(this.manifest.spiritSheets);
-    const [results, spiritSummary] = await Promise.all([
+    const assimilationTask = preloadAssimilationSprites(this.manifest.assimilationSheets);
+    const [results, spiritSummary, assimilationSummary] = await Promise.all([
       Promise.all(tasks),
       spiritTask,
+      assimilationTask,
     ]);
 
     for (const spirit of SPIRIT_LIST) {
@@ -141,8 +147,11 @@ export class AssetLoader {
     }
 
     const loadedCount =
-      results.filter((entry) => entry.loaded).length + (spiritSummary?.loaded || 0);
-    const totalCount = results.length + (spiritSummary?.total || 0);
+      results.filter((entry) => entry.loaded).length +
+      (spiritSummary?.loaded || 0) +
+      (assimilationSummary?.loaded || 0);
+    const totalCount =
+      results.length + (spiritSummary?.total || 0) + (assimilationSummary?.total || 0);
 
     this.summary = {
       total: totalCount,
@@ -193,6 +202,10 @@ export class AssetLoader {
 
   getUiAsset(uiId) {
     return this.ui.get(uiId) || EMPTY_ASSET_ENTRY;
+  }
+
+  getAssimilationSprite(classId, spiritId) {
+    return getAssimilationSprite(classId, spiritId);
   }
 
   getSummary() {

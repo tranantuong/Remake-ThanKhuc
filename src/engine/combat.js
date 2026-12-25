@@ -1,5 +1,10 @@
 import { ELEMENT_META } from '../data/companions.js';
 import {
+  FUSION_CONFIG,
+  computeSpiritPassive,
+  getSpiritFusionInfo,
+} from '../data/spirits.js';
+import {
   BOSS_SPECIAL_SKILLS,
   BREAK_CONFIG,
   COMBAT_CONSTANTS,
@@ -276,6 +281,8 @@ export class CombatEngine {
   abort() {
     this.sessionId += 1;
     this.clearTimers();
+    this.endFusion({ silent: true });
+    if (this.player) this.player.parryAction = null;
     this.resetEntityPosition(this.player);
     for (const troop of this.troops || []) {
       this.resetEntityPosition(troop);
@@ -318,13 +325,54 @@ export class CombatEngine {
     this.player.deathAnimDone = false;
     this.player.deathFade = 1;
     this.player.impactFlash = 0;
+    this.player.baseBattleStats = {
+      maxHp: this.player.maxHp,
+      atk: this.player.atk,
+      def: this.player.def,
+      critRate: this.player.critRate,
+      critDamage: this.player.critDamage,
+    };
+    this.player.fusion = {
+      active: false,
+      turnsRemaining: 0,
+      spiritId: null,
+      rarity: 3,
+      element: null,
+      palette: null,
+      atkPct: 0,
+      defPct: 0,
+      doublePassive: false,
+    };
+    this.player.fusionVisualScale = 1;
+    this.player.parryAction = null;
     if (typeof this.player.homeX !== 'number') this.player.homeX = this.player.x;
     if (typeof this.player.homeY !== 'number') this.player.homeY = this.player.y;
     this.resetEntityPosition(this.player);
-    this.companion.statuses = [];
-    this.companion.impactFlash = 0;
-    this.companion.x = this.player.homeX + (this.companion.followOffsetX ?? 80);
-    this.companion.y = this.player.homeY + (this.companion.followOffsetY ?? 22);
+    if (this.companion) {
+      this.companion.statuses = [];
+      this.companion.impactFlash = 0;
+      this.companion.fusionState = 'idle';
+      this.companion.mergeAnim = null;
+      this.companion.maxRage = FUSION_CONFIG.maxEnergy;
+      this.companion.rage = FUSION_CONFIG.startEnergy;
+      this.companion.x = this.player.homeX + (this.companion.followOffsetX ?? 80);
+      this.companion.y = this.player.homeY + (this.companion.followOffsetY ?? 22);
+    }
+    this.recalculateHeroCombatStats({ initialBattleStart: true });
+    const startPassive = this.getActiveSpiritPassive();
+    if (startPassive.effects.startShieldPct > 0) {
+      const shieldAmt = Math.max(
+        1,
+        Math.round(this.player.maxHp * startPassive.effects.startShieldPct)
+      );
+      this.player.shieldHp = shieldAmt;
+      upsertStatus(this.player, {
+        type: 'hp_shield',
+        label: 'Khiên Anh Linh',
+        value: startPassive.effects.startShieldPct,
+        duration: 99,
+      });
+    }
     for (const enemy of this.enemies) {
       enemy.statuses = [];
       enemy.chargingSkill = null;
@@ -386,6 +434,14 @@ export class CombatEngine {
     this.turn += 1;
     this.stats.turns = this.turn;
 
+    // Tick down Fusion (Đồng Hóa) duration before resolving start-of-turn passives
+    if (this.isFused()) {
+      this.player.fusion.turnsRemaining -= 1;
+      if (this.player.fusion.turnsRemaining <= 0) {
+        this.endFusion();
+      }
+    }
+
     for (const skill of this.skills) {
       if ((this.cooldowns[skill.id] || 0) > 0) {
         this.cooldowns[skill.id] -= 1;
@@ -408,6 +464,37 @@ export class CombatEngine {
           { variant: 'heal' }
         );
         dotLogs.push(`${this.player.name} hồi ${healAmt} HP (Tái Tạo)`);
+      }
+
+      // Spirit passive per-turn effects (regen & rage per turn)
+      const passiveEff = this.getActiveSpiritPassive().effects;
+      if (passiveEff.regenPerTurnPct > 0) {
+        const healAmt = Math.max(1, Math.round(this.player.maxHp * passiveEff.regenPerTurnPct));
+        const actualHeal = Math.min(this.player.maxHp - this.player.hp, healAmt);
+        if (actualHeal > 0) {
+          this.player.hp += actualHeal;
+          this.emitFloatingText(
+            this.player.x,
+            this.player.y - 178,
+            `+${actualHeal} HP`,
+            EFFECT_COLORS.heal,
+            20,
+            { variant: 'heal' }
+          );
+          dotLogs.push(`${this.player.name} hồi ${actualHeal} HP (Nội tại)`);
+        }
+      }
+      if (passiveEff.ragePerTurn > 0) {
+        this.player.rage = clamp(this.player.rage + passiveEff.ragePerTurn, 0, this.player.maxRage);
+        this.emitFloatingText(
+          this.player.x,
+          this.player.y - 196,
+          `+${passiveEff.ragePerTurn} NỘ`,
+          '#fde047',
+          18,
+          { variant: 'status' }
+        );
+        dotLogs.push(`+${passiveEff.ragePerTurn} Nộ (Nội tại)`);
       }
     }
     tickDownStatuses(this.player, [
@@ -481,177 +568,100 @@ export class CombatEngine {
     return logs;
   }
 
-  setCompanion(newCompanion) {
-    this.companion = newCompanion;
-    if (this.companion && !Array.isArray(this.companion.statuses)) {
-      this.companion.statuses = [];
-    }
-    this.emitHudSync();
+  isFused() {
+    return Boolean(this.player && this.player.fusion && this.player.fusion.active);
   }
 
-  applySpiritSelfEffects(selfEffects) {
-    if (!Array.isArray(selfEffects) || selfEffects.length === 0) return;
-    for (const eff of selfEffects) {
-      if (eff.type === 'heal_hero' && this.player && this.player.hp > 0) {
-        const healAmt = Math.max(1, Math.round(this.player.maxHp * eff.value));
-        this.player.hp = Math.min(this.player.maxHp, this.player.hp + healAmt);
-        this.emitFloatingText(
-          this.player.x,
-          this.player.y - 166,
-          `+${healAmt} HP`,
-          EFFECT_COLORS.heal,
-          20,
-          { variant: 'heal' }
-        );
-      } else if (eff.type === 'heal_team') {
-        const allies = [this.player, ...this.getAliveTroops()];
-        for (const ally of allies) {
-          if (!ally || ally.hp <= 0) continue;
-          const healAmt = Math.max(1, Math.round(ally.maxHp * eff.value));
-          ally.hp = Math.min(ally.maxHp, ally.hp + healAmt);
-          this.emitFloatingText(
-            ally.x,
-            ally.y - (ally.headHeight || 150) * ally.scale - 14,
-            `+${healAmt} HP`,
-            EFFECT_COLORS.heal,
-            19,
-            { variant: 'heal' }
-          );
-        }
-      } else if (eff.type === 'hero_rage' && this.player && this.player.hp > 0) {
-        this.player.rage = clamp(this.player.rage + eff.value, 0, this.player.maxRage);
-        this.emitFloatingText(
-          this.player.x,
-          this.player.y - 188,
-          `+${eff.value} NỘ`,
-          '#fde047',
-          19,
-          { variant: 'status' }
-        );
-      } else if (eff.type === 'hero_shield' && this.player && this.player.hp > 0) {
-        upsertStatus(this.player, {
-          type: 'shield',
-          label: eff.label || 'Khiên Thổ',
-          value: eff.value,
-          duration: eff.duration || 1,
-        });
-        this.emitFloatingText(
-          this.player.x,
-          this.player.y - 190,
-          `${(eff.label || 'KHIÊN').toUpperCase()}!`,
-          '#ffe082',
-          18,
-          { variant: 'status' }
-        );
-      } else if (eff.type === 'hero_evasion' && this.player && this.player.hp > 0) {
-        upsertStatus(this.player, {
-          type: 'evasion_buff',
-          label: eff.label || 'Phong Bộ',
-          value: eff.value,
-          duration: eff.duration || 1,
-        });
-        this.emitFloatingText(
-          this.player.x,
-          this.player.y - 190,
-          `${(eff.label || 'NÉ TRÁNH').toUpperCase()}!`,
-          '#5eead4',
-          18,
-          { variant: 'status' }
-        );
-      } else if (eff.type === 'hero_crit' && this.player && this.player.hp > 0) {
-        upsertStatus(this.player, {
-          type: 'crit_buff',
-          label: eff.label || 'Lôi Tốc',
-          value: eff.value,
-          duration: eff.duration || 2,
-        });
-        this.emitFloatingText(
-          this.player.x,
-          this.player.y - 190,
-          `${(eff.label || 'BẠO KÍCH').toUpperCase()}!`,
-          '#d8b4fe',
-          18,
-          { variant: 'status' }
-        );
-      } else if (eff.type === 'hero_hp_shield' && this.player && this.player.hp > 0) {
-        const shieldAmt = Math.max(1, Math.round(this.player.maxHp * eff.value));
-        this.player.shieldHp = Math.max(this.player.shieldHp || 0, shieldAmt);
-        upsertStatus(this.player, {
-          type: 'hp_shield',
-          label: eff.label || 'Khiên Hộ Thể',
-          value: eff.value,
-          duration: eff.duration || 2,
-        });
-        this.emitFloatingText(
-          this.player.x,
-          this.player.y - 192,
-          `KHIÊN +${shieldAmt}`,
-          EFFECT_COLORS.hp_shield,
-          19,
-          { variant: 'status' }
-        );
-      } else if (eff.type === 'hero_atk' && this.player && this.player.hp > 0) {
-        upsertStatus(this.player, {
-          type: 'atk_buff',
-          label: eff.label || 'Tăng Công',
-          value: eff.value,
-          duration: eff.duration || 2,
-        });
-        this.emitFloatingText(
-          this.player.x,
-          this.player.y - 192,
-          `TĂNG CÔNG +${Math.round(eff.value * 100)}%`,
-          EFFECT_COLORS.atk_buff,
-          19,
-          { variant: 'status' }
-        );
-      } else if (eff.type === 'hero_regen' && this.player && this.player.hp > 0) {
-        upsertStatus(this.player, {
-          type: 'regen',
-          label: eff.label || 'Tái Tạo',
-          value: eff.value,
-          duration: eff.duration || 2,
-        });
-        this.emitFloatingText(
-          this.player.x,
-          this.player.y - 192,
-          `TÁI TẠO (${eff.duration || 2}L)`,
-          EFFECT_COLORS.regen,
-          18,
-          { variant: 'status' }
-        );
-      } else if (eff.type === 'cleanse_hero' || eff.type === 'cleanse_team') {
-        const negativeTypes = new Set([
-          'burn',
-          'bleed',
-          'poison',
-          'stun',
-          'freeze',
-          'armor_break',
-          'slow',
-          'atk_down',
-          'superconduct',
-        ]);
-        const allies =
-          eff.type === 'cleanse_team'
-            ? [this.player, ...this.getAliveTroops()]
-            : [this.player];
-        for (const ally of allies) {
-          if (!ally || ally.hp <= 0) continue;
-          if (Array.isArray(ally.statuses)) {
-            ally.statuses = ally.statuses.filter((s) => !negativeTypes.has(s.type));
-          }
-          this.emitFloatingText(
-            ally.x,
-            ally.y - (ally.headHeight || 150) * ally.scale - 34,
-            'THANH TẨY!',
-            '#86efac',
-            18,
-            { variant: 'status' }
-          );
-        }
-      }
+  getActiveSpiritPassive() {
+    if (!this.companion) {
+      return { name: '', effects: {}, description: '', breakthrough: 0, passiveBonusPct: 0, totalScale: 1 };
     }
+    const fusionMult = this.isFused() && this.player.fusion.doublePassive ? 2 : 1;
+    return computeSpiritPassive(this.companion, this.companion.breakthrough || 0, fusionMult);
+  }
+
+  recalculateHeroCombatStats({ initialBattleStart = false } = {}) {
+    if (!this.player) return;
+    if (!this.player.baseBattleStats) {
+      this.player.baseBattleStats = {
+        maxHp: this.player.maxHp,
+        atk: this.player.atk,
+        def: this.player.def,
+        critRate: this.player.critRate,
+        critDamage: this.player.critDamage,
+      };
+    }
+    const base = this.player.baseBattleStats;
+    const eff = this.getActiveSpiritPassive().effects;
+    const fusion = this.player.fusion || { active: false };
+    const prevMaxHp = this.player.maxHp;
+
+    const nextMaxHp = Math.max(1, Math.round(base.maxHp * (1 + (eff.maxHpPct || 0))));
+    const nextAtk = Math.max(
+      1,
+      Math.round(base.atk * (1 + (eff.atkPct || 0) + (fusion.active ? fusion.atkPct || 0 : 0)))
+    );
+    const nextDef = Math.max(
+      0,
+      Math.round(base.def * (1 + (eff.defPct || 0) + (fusion.active ? fusion.defPct || 0 : 0)))
+    );
+    const nextCritRate = Math.min(0.98, base.critRate + (eff.critRate || 0));
+    const nextCritDamage = base.critDamage + (eff.critDamage || 0);
+
+    this.player.maxHp = nextMaxHp;
+    this.player.atk = nextAtk;
+    this.player.def = nextDef;
+    this.player.critRate = nextCritRate;
+    this.player.critDamage = nextCritDamage;
+
+    if (initialBattleStart) {
+      this.player.hp = nextMaxHp;
+    } else if (nextMaxHp > prevMaxHp) {
+      this.player.hp = Math.min(nextMaxHp, this.player.hp + (nextMaxHp - prevMaxHp));
+    } else {
+      this.player.hp = Math.min(this.player.hp, nextMaxHp);
+    }
+  }
+
+  addFusionEnergy(amount) {
+    if (!this.companion) return;
+    if (this.isFused() || this.companion.fusionState !== 'idle') return;
+    const add = Math.max(0, Math.round(Number(amount) || 0));
+    if (add <= 0) return;
+    const maxEnergy = this.companion.maxRage || FUSION_CONFIG.maxEnergy;
+    const prev = this.companion.rage || 0;
+    const next = clamp(prev + add, 0, maxEnergy);
+    this.companion.rage = next;
+    if (prev < maxEnergy && next >= maxEnergy) {
+      this.emitFloatingText(
+        this.companion.x,
+        this.companion.y - (this.companion.renderHeight || 113) - 10,
+        'ĐỒNG HÓA SẴN SÀNG [Q]!',
+        this.companion.palette?.accent || '#ffe066',
+        19,
+        { variant: 'perfect' }
+      );
+      this.emitTicker(
+        `✦ Năng lượng Đồng Hóa đầy 100/100! Bấm [Q] để hợp thể cùng ${this.companion.name}!`
+      );
+    }
+  }
+
+  setCompanion(newCompanion) {
+    if (this.isFused() || (this.companion && this.companion.fusionState !== 'idle')) {
+      this.endFusion({ silent: true });
+    }
+    this.companion = newCompanion;
+    if (this.companion) {
+      if (!Array.isArray(this.companion.statuses)) {
+        this.companion.statuses = [];
+      }
+      this.companion.fusionState = 'idle';
+      this.companion.mergeAnim = null;
+      this.companion.maxRage = FUSION_CONFIG.maxEnergy;
+    }
+    this.recalculateHeroCombatStats();
+    this.emitHudSync();
   }
 
   applyBreakDamage(enemy, amount) {
@@ -712,16 +722,29 @@ export class CombatEngine {
     return { ok: true, skill };
   }
 
-  canUseCompanionSkill() {
-    if (!this.fsm.is(BATTLE_STATES.PLAYER_INPUT)) return { ok: false, reason: 'Chưa tới lượt của bạn.' };
-    if (!this.companion) return { ok: false, reason: 'Chưa có Anh Linh.' };
-    if (this.companion.rage < this.companion.maxRage) {
+  canActivateFusion() {
+    if (!this.fsm.is(BATTLE_STATES.PLAYER_INPUT)) {
+      return { ok: false, reason: 'Chỉ có thể Đồng Hóa trong lượt của bạn.' };
+    }
+    if (!this.companion) {
+      return { ok: false, reason: 'Chưa có Anh Linh đồng hành.' };
+    }
+    if (this.isFused() || this.companion.fusionState !== 'idle') {
+      return { ok: false, reason: `Đang trong trạng thái Đồng Hóa (${this.player?.fusion?.turnsRemaining || 0} lượt còn lại).` };
+    }
+    const maxEnergy = this.companion.maxRage || FUSION_CONFIG.maxEnergy;
+    const energy = this.companion.rage || 0;
+    if (energy < maxEnergy) {
       return {
         ok: false,
-        reason: `${this.companion.name} cần đủ ${this.companion.maxRage} Nộ (${this.companion.rage}/${this.companion.maxRage}).`,
+        reason: `Chưa đủ năng lượng Đồng Hóa (${energy}/${maxEnergy}).`,
       };
     }
     return { ok: true };
+  }
+
+  canUseCompanionSkill() {
+    return this.canActivateFusion();
   }
 
   useSkill(slotIndex) {
@@ -733,6 +756,9 @@ export class CombatEngine {
 
     const sid = this.sessionId;
     const skill = check.skill;
+    if (this.companion && this.companion.fusionState === 'merging') {
+      this.completeFusionMergeVisual();
+    }
     this.ensureValidTarget();
 
     if (this.callbacks.onSkillTriggered) {
@@ -782,6 +808,11 @@ export class CombatEngine {
     const isPerfect = Boolean(qteResult && qteResult.grade === 'PERFECT');
     const isUltimate = skill.slot === 6;
     const animState = getSkillAnimState(skill);
+    const isBasicSkill = skill.slot === 1 || (skill.rageCost || 0) <= 0;
+    this.addFusionEnergy(
+      isBasicSkill ? FUSION_CONFIG.energyGain.basicAttack : FUSION_CONFIG.energyGain.skill
+    );
+    const passiveEff = this.getActiveSpiritPassive().effects;
 
     if (skill.targetType === 'self') {
       this.emitTicker(`${this.player.name} kích hoạt "${skill.name}"${isPerfect ? ' [PERFECT!]' : ''}!`);
@@ -817,7 +848,7 @@ export class CombatEngine {
         },
         onComplete: () => {
           if (!this.isActiveSession(sid)) return;
-          this.schedule(() => this.runCompanionAction(sid), 240, sid);
+          this.schedule(() => this.runTroopsAction(sid), 200, sid);
         },
       });
       return;
@@ -827,6 +858,19 @@ export class CombatEngine {
     if (targets.length === 0) {
       this.checkResult(sid);
       return;
+    }
+
+    if (passiveEff.rageOnAttack > 0) {
+      this.player.rage = clamp(this.player.rage + passiveEff.rageOnAttack, 0, this.player.maxRage);
+      this.emitFloatingText(
+        this.player.x,
+        this.player.y - 196,
+        `+${passiveEff.rageOnAttack} NỘ`,
+        '#fde047',
+        18,
+        { variant: 'status' }
+      );
+      this.emitHudSync();
     }
 
     const qteTag =
@@ -852,6 +896,7 @@ export class CombatEngine {
       anyCrit: false,
       totalDealt: 0,
       appliedEffectsEnemies: new Set(),
+      appliedPassiveBurnEnemies: new Set(),
       hitCount: 0,
     };
 
@@ -860,7 +905,10 @@ export class CombatEngine {
       : skill.rageCost > 0
         ? BREAK_CONFIG.breakDamage.skill
         : BREAK_CONFIG.breakDamage.basic;
-    const totalBreakForCast = baseBreakDmg + (isPerfect ? BREAK_CONFIG.breakDamage.qtePerfectBonus : 0);
+    const totalBreakForCast = Math.round(
+      (baseBreakDmg + (isPerfect ? BREAK_CONFIG.breakDamage.qtePerfectBonus : 0)) *
+        (1 + (passiveEff.breakDamagePct || 0))
+    );
 
     this.executeEntityAttack({
       attacker: this.player,
@@ -952,6 +1000,34 @@ export class CombatEngine {
               { variant: 'crit' }
             );
           }
+
+          // Apply spirit passive on-hit Burn once per enemy per cast
+          if (
+            enemy.hp > 0 &&
+            passiveEff.onHitBurnChance > 0 &&
+            !castStats.appliedPassiveBurnEnemies.has(enemy.id)
+          ) {
+            castStats.appliedPassiveBurnEnemies.add(enemy.id);
+            if (Math.random() < passiveEff.onHitBurnChance) {
+              const alreadyHadBurnFromSkill =
+                Array.isArray(skill.effects) && skill.effects.some((e) => e.type === 'burn');
+              upsertStatus(enemy, {
+                type: 'burn',
+                label: 'Thiêu Đốt',
+                value: passiveEff.onHitBurnValue || 0.25,
+                duration: passiveEff.onHitBurnDuration || 2,
+              });
+              if (!alreadyHadBurnFromSkill) {
+                this.emitFloatingText(
+                  enemy.x,
+                  enemy.y - (enemy.headHeight || 150) * enemy.scale - 32,
+                  'THIÊU ĐỐT!',
+                  EFFECT_COLORS.burn,
+                  18
+                );
+              }
+            }
+          }
         }
 
         this.emitSfx('skill', {
@@ -992,327 +1068,145 @@ export class CombatEngine {
         if (this.getAliveEnemies().length === 0) {
           this.schedule(() => this.checkResult(sid), 380, sid);
         } else {
-          this.schedule(() => this.runCompanionAction(sid), 240, sid);
+          this.schedule(() => this.runTroopsAction(sid), 200, sid);
         }
       },
     });
   }
 
-  useCompanionSkill() {
-    const check = this.canUseCompanionSkill();
+  activateFusion() {
+    const check = this.canActivateFusion();
     if (!check.ok) {
       this.emitTicker(check.reason);
       return false;
     }
 
-    const sid = this.sessionId;
     const comp = this.companion;
-    const preliminaryUlt = comp?.ultimateSkill || {};
-    const isSingle = preliminaryUlt.targetType === 'single';
-    const primaryTarget = this.ensureValidTarget();
-    const targets = isSingle
-      ? primaryTarget
-        ? [primaryTarget]
-        : []
-      : this.getAliveEnemies();
-    if (targets.length === 0) return false;
+    const fusionInfo = getSpiritFusionInfo(comp);
 
-    const ult = comp.ultimateSkill || {
-      id: `${comp.id}_ult`,
-      name: comp.ultimateName,
+    // Free action: keep FSM strictly in PLAYER_INPUT so the turn never deadlocks
+    this.player.fusion = {
+      active: true,
+      turnsRemaining: fusionInfo.durationTurns,
+      spiritId: comp.id,
+      rarity: comp.rarity || 3,
       element: comp.element,
-      targetType: 'aoe',
-      multiplier: 1.75,
-      bonusCritRate: 0.15,
-      vfxKey: comp.vfxKey,
-      vfxType: comp.vfxType,
-      vfxColor: comp.palette.primary,
-      effects: [],
+      palette: comp.palette,
+      atkPct: fusionInfo.atkPct,
+      defPct: fusionInfo.defPct,
+      doublePassive: Boolean(fusionInfo.doublePassive),
     };
+    this.recalculateHeroCombatStats();
 
-    const scopeLabel = isSingle ? 'đơn mục tiêu' : 'diện rộng';
-    this.fsm.transition(BATTLE_STATES.COMPANION_ACTION, { companionSkill: true });
-    comp.rage = 0;
-    comp.isAttackingForeground = true;
-    this.emitHudSync();
-    this.emitTicker(`${comp.name} kích hoạt Tuyệt Kỹ "${ult.name}" ${scopeLabel}!`);
-    this.emitFlash(comp.palette.primary, 0.28, 0.3);
-    this.emitSfx('companionUltimate', { element: comp.element, vfxType: ult.vfxType });
-
-    this.emitFloatingText(
-      comp.x,
-      comp.y - (comp.renderHeight || 113) - 6,
-      `✦ ${ult.name.toUpperCase()}!`,
-      comp.palette.accent,
-      25,
-      { variant: 'perfect' }
-    );
-
-    for (const enemy of targets) {
-      if (enemy.hp <= 0) continue;
-      this.emitProjectile({
-        fromX: comp.x + 36,
-        fromY: comp.y - 36,
-        toX: enemy.x,
-        toY: enemy.y - 78 * (enemy.scale || 1),
-        color: ult.vfxColor || comp.palette.primary,
-        secondaryColor: comp.palette.accent || '#ffffff',
-        element: comp.element,
-        duration: 0.28,
-      });
+    let healNote = '';
+    if (fusionInfo.healPct > 0 && this.player.hp > 0) {
+      const healAmt = Math.max(1, Math.round(this.player.maxHp * fusionInfo.healPct));
+      this.player.hp = Math.min(this.player.maxHp, this.player.hp + healAmt);
+      this.emitFloatingText(
+        this.player.x,
+        this.player.y - 172,
+        `+${healAmt} HP`,
+        EFFECT_COLORS.heal,
+        24,
+        { variant: 'heal' }
+      );
+      healNote = ` (+${healAmt} HP)`;
     }
 
-    this.emitGroundDecal({
-      x: comp.x,
-      y: comp.y + 84,
-      vfxType: ult.vfxType,
-      color: ult.vfxColor || comp.palette.primary,
-      scale: 1.15,
-      isUltimate: true,
-      style: 'magic_circle',
-      duration: 0.68,
-    });
+    comp.fusionState = 'merging';
+    comp.mergeAnim = {
+      fromX: comp.x,
+      fromY: comp.y,
+      elapsed: 0,
+      duration: 0.28,
+    };
 
-    comp.spritePlayer.play('cast', {
-      restart: true,
-      returnTo: 'idle',
-      onHitFrame: () => {
-        if (!this.isActiveSession(sid)) return;
-        let totalDealt = 0;
-        let anyCrit = false;
-
-        const spiritAtkBonus = Math.round((comp.effectiveStats?.atk || 0) * 0.5);
-        const compAttacker = {
-          atk: this.player.atk + spiritAtkBonus,
-          critRate: this.player.critRate + (comp.effectiveStats?.critRate || 0),
-          critDamage: this.player.critDamage,
-          skillDamageMultiplier: this.player.skillDamageMultiplier || 1.0,
-          statuses: [],
-        };
-
-        if (Array.isArray(ult.selfEffects)) {
-          this.applySpiritSelfEffects(ult.selfEffects);
-        }
-
-        const ultBreakDmg = ult.breakDamage || BREAK_CONFIG.breakDamage.companionUltimate;
-        for (const enemy of targets) {
-          if (enemy.hp <= 0) continue;
-          const result = this.calculateDamage(compAttacker, enemy, ult, {
-            grade: 'NONE',
-            multiplier: 1.0,
-          });
-          enemy.hp = Math.max(0, enemy.hp - result.damage);
-          enemy.impactFlash = 1.0;
-          this.applyBreakDamage(enemy, ultBreakDmg);
-          this.gainBossRageOnHit(enemy);
-          totalDealt += result.damage;
-          this.stats.totalDamage += result.damage;
-          if (result.isCrit) {
-            anyCrit = true;
-            this.stats.crits += 1;
-          }
-
-          this.emitVfx(ult.vfxKey, ult.vfxType, enemy.x, enemy.y, ult.vfxColor || comp.palette.primary, 1.28, {
-            isCrit: result.isCrit,
-            isUltimate: true,
-          });
-          if (enemy.hp > 0) {
-            enemy.spritePlayer.play('hurt', { restart: true, returnTo: 'idle' });
-          } else {
-            this.triggerEntityDeath(enemy);
-          }
-          this.emitFloatingText(
-            enemy.x,
-            enemy.y - (enemy.headHeight || 150) * enemy.scale - 6,
-            `${comp.elementLabel.toUpperCase()} -${result.damage}`,
-            comp.palette.accent,
-            result.isCrit ? 29 : 26,
-            { variant: result.isCrit ? 'crit' : 'normal' }
-          );
-
-          if (enemy.hp > 0 && Array.isArray(ult.effects)) {
-            this.applyTargetEffects(
-              enemy,
-              ult.effects,
-              { grade: 'NONE', multiplier: 1.0 }
-            );
-          } else if (enemy.hp <= 0) {
-            this.emitFloatingText(enemy.x, enemy.y - 84, 'HẠ GỤC!', '#ff8a65', 22, {
-              variant: 'crit',
-            });
-          }
-        }
-
-        this.emitSfx('hit', { isCrit: anyCrit || true });
-        this.emitHitstop(COMBAT_CONSTANTS.hitFrameHitstopMs);
-        this.emitShake(12, 0.28);
-
-        this.emitTicker(
-          `${comp.name} — "${ult.name}" gây tổng ${totalDealt} sát thương ${scopeLabel}!`
-        );
-        this.emitHudSync();
-      },
-      onComplete: () => {
-        comp.isAttackingForeground = false;
-        if (!this.isActiveSession(sid)) return;
-        if (this.getAliveEnemies().length === 0) {
-          this.schedule(() => this.checkResult(sid), 380, sid);
-        } else {
-          this.schedule(() => this.runTroopsAction(sid), 280, sid);
-        }
-      },
-    });
+    this.emitTicker(
+      `✦ ĐỒNG HÓA! ${comp.name} nhập thể vào ${this.player.name} (${fusionInfo.durationTurns} lượt): ${fusionInfo.summary}${healNote}!`
+    );
+    this.emitHudSync();
     return true;
   }
 
-  runCompanionAction(sid) {
-    if (!this.isActiveSession(sid)) return;
-    if (this.getAliveEnemies().length === 0 || this.player.hp <= 0) {
-      this.checkResult(sid);
-      return;
-    }
+  useCompanionSkill() {
+    return this.activateFusion();
+  }
 
-    this.fsm.transition(BATTLE_STATES.COMPANION_ACTION, { autoAssist: true });
+  completeFusionMergeVisual() {
+    if (!this.companion || this.companion.fusionState !== 'merging') return;
     const comp = this.companion;
-    const target = this.ensureValidTarget();
+    comp.fusionState = 'merged';
+    comp.mergeAnim = null;
+    if (!this.player) return;
 
-    if (!comp || !target) {
-      this.schedule(() => this.runTroopsAction(sid), 200, sid);
-      return;
+    if (this.callbacks.onFusionBurst) {
+      this.callbacks.onFusionBurst({
+        x: this.player.x,
+        y: this.player.y,
+        spirit: comp,
+      });
+    }
+    this.emitFlash(comp.palette?.primary || '#ffe066', 0.36, 0.32);
+    this.emitShake(9.5, 0.24);
+    this.emitSfx('companionUltimate', { element: comp.element });
+    this.emitFloatingText(
+      this.player.x,
+      this.player.y - 210,
+      '✦ ĐỒNG HÓA!',
+      comp.palette?.accent || '#ffe066',
+      32,
+      { variant: 'reaction' }
+    );
+    this.emitHudSync();
+  }
+
+  endFusion({ silent = false } = {}) {
+    if (!this.player) return;
+    const wasActive = Boolean(
+      this.player.fusion?.active || (this.companion && this.companion.fusionState !== 'idle')
+    );
+    this.player.fusion = {
+      active: false,
+      turnsRemaining: 0,
+      spiritId: null,
+      rarity: 3,
+      element: null,
+      palette: null,
+      atkPct: 0,
+      defPct: 0,
+      doublePassive: false,
+    };
+    this.player.fusionVisualScale = 1;
+    this.player.parryAction = null;
+
+    if (this.companion) {
+      this.companion.fusionState = 'idle';
+      this.companion.mergeAnim = null;
+      if (wasActive) {
+        this.companion.rage = 0;
+      }
+      const anchorX = typeof this.player.homeX === 'number' ? this.player.homeX : this.player.x;
+      const anchorY = typeof this.player.homeY === 'number' ? this.player.homeY : this.player.y;
+      this.companion.x = anchorX + (this.companion.followOffsetX ?? 80);
+      this.companion.y = anchorY + (this.companion.followOffsetY ?? 22);
     }
 
-    const assist = comp.assistSkill || {
-      id: `${comp.id}_assist`,
-      name: `${comp.elementLabel} Hỗ Trợ`,
-      element: comp.element,
-      multiplier: 0.5,
-      bonusCritRate: 0.08,
-      vfxKey: comp.vfxKey,
-      vfxType: comp.vfxType,
-      vfxColor: comp.palette.primary,
-    };
+    this.recalculateHeroCombatStats();
 
-    this.emitTicker(`${comp.name} tung "${assist.name}" hỗ trợ lên ${target.name}!`);
-    this.emitFloatingText(
-      comp.x,
-      comp.y - (comp.renderHeight || 113) - 6,
-      `${assist.name}`,
-      comp.palette.accent,
-      17,
-      { variant: 'status' }
-    );
-    this.emitProjectile({
-      fromX: comp.x + 28,
-      fromY: comp.y - Math.round((comp.renderHeight || 113) * 0.48),
-      toX: target.x,
-      toY: target.y - 78,
-      color: assist.vfxColor || comp.palette.primary,
-      secondaryColor: comp.palette.accent || '#ffffff',
-      element: comp.element,
-      duration: 0.24,
-    });
-
-    comp.spritePlayer.play('attack', {
-      restart: true,
-      returnTo: 'idle',
-      onHitFrame: () => {
-        if (!this.isActiveSession(sid)) return;
-        if (target.hp <= 0) {
-          this.emitHudSync();
-          return;
-        }
-
-        const spiritAtkBonus = Math.round((comp.effectiveStats?.atk || 0) * 0.5);
-        const compAttacker = {
-          atk: this.player.atk + spiritAtkBonus,
-          critRate: this.player.critRate + (comp.effectiveStats?.critRate || 0),
-          critDamage: this.player.critDamage,
-          skillDamageMultiplier: this.player.skillDamageMultiplier || 1.0,
-          statuses: [],
-        };
-
-        if (Array.isArray(assist.selfEffects)) {
-          this.applySpiritSelfEffects(assist.selfEffects);
-        }
-
-        const result = this.calculateDamage(compAttacker, target, assist, {
-          grade: 'NONE',
-          multiplier: 1.0,
-        });
-        target.hp = Math.max(0, target.hp - result.damage);
-        target.impactFlash = 1.0;
-        this.applyBreakDamage(target, assist.breakDamage || BREAK_CONFIG.breakDamage.companionAssist);
-        this.gainBossRageOnHit(target);
-        this.stats.totalDamage += result.damage;
-        if (result.isCrit) this.stats.crits += 1;
-
-        const prevRage = comp.rage;
-        const rageGain = comp.assistRageGain || COMBAT_CONSTANTS.companionTurnRageGain;
-        comp.rage = clamp(comp.rage + rageGain, 0, comp.maxRage);
-
-        this.emitSfx('companionAssist', {
-          element: comp.element,
-          vfxType: assist.vfxType,
-          isCrit: result.isCrit,
-        });
-        this.emitSfx('hit', { isCrit: result.isCrit });
-        this.emitVfx(
-          assist.vfxKey,
-          assist.vfxType,
-          target.x,
-          target.y,
-          assist.vfxColor || comp.palette.primary,
-          0.95,
-          { isCrit: result.isCrit }
-        );
-        if (target.hp > 0) {
-          target.spritePlayer.play('hurt', { restart: true, returnTo: 'idle' });
-          if (Array.isArray(assist.effects)) {
-            this.applyTargetEffects(target, assist.effects, { grade: 'NONE', multiplier: 1.0 });
-          }
-        } else {
-          this.triggerEntityDeath(target);
-          this.emitFloatingText(target.x, target.y - 84, 'HẠ GỤC!', '#ff8a65', 22, {
-            variant: 'crit',
-          });
-        }
-        this.emitShake(4.5, 0.14);
-        this.emitFloatingText(
-          target.x,
-          target.y - (target.headHeight || 150) * target.scale - 6,
-          `${comp.elementLabel.toUpperCase()} -${result.damage}`,
-          comp.palette.accent,
-          22,
-          { variant: result.isCrit ? 'crit' : 'normal' }
-        );
-
-        let rageFullText = '';
-        if (prevRage < comp.maxRage && comp.rage >= comp.maxRage) {
-          this.emitFloatingText(
-            comp.x,
-            comp.y - (comp.renderHeight || 113) - 6,
-            'NỘ ĐẦY! BẤM [Q]',
-            comp.palette.accent,
-            20,
-            { variant: 'perfect' }
-          );
-          rageFullText = ' • Nộ Anh Linh đầy 100/100 — Bấm Q!';
-        }
-
-        this.emitTicker(
-          `${comp.name} hỗ trợ -${result.damage}${rageFullText}`
-        );
-        this.emitHudSync();
-      },
-      onComplete: () => {
-        if (!this.isActiveSession(sid)) return;
-        if (this.getAliveEnemies().length === 0) {
-          this.schedule(() => this.checkResult(sid), 360, sid);
-        } else {
-          this.schedule(() => this.runTroopsAction(sid), 240, sid);
-        }
-      },
-    });
+    if (wasActive && !silent) {
+      this.emitFloatingText(
+        this.player.x,
+        this.player.y - 186,
+        'HẾT ĐỒNG HÓA',
+        '#cbd5e1',
+        20,
+        { variant: 'status' }
+      );
+      this.emitTicker(
+        `${this.companion?.name || 'Anh Linh'} tách khỏi ${this.player.name} — năng lượng Đồng Hóa đặt lại 0/100.`
+      );
+    }
+    this.emitHudSync();
   }
 
   getAliveTroops() {
@@ -1662,7 +1556,7 @@ export class CombatEngine {
     return this.player;
   }
 
-  applyDamageToAlly(target, rawDamage, { skipRageGain = false } = {}) {
+  applyDamageToAlly(target, rawDamage, { skipRageGain = false, skipHurtAnim = false } = {}) {
     let remaining = Math.max(1, Math.round(rawDamage));
     let absorbed = 0;
 
@@ -1672,6 +1566,9 @@ export class CombatEngine {
       remaining -= absorbed;
       if (target.shieldHp <= 0) {
         target.shieldHp = 0;
+        if (Array.isArray(target.statuses)) {
+          target.statuses = target.statuses.filter((s) => s.type !== 'hp_shield');
+        }
       }
       this.emitFloatingText(
         target.x,
@@ -1695,7 +1592,9 @@ export class CombatEngine {
         );
       }
       if (target.hp > 0) {
-        target.spritePlayer.play('hurt', { restart: true, returnTo: 'idle' });
+        if (!skipHurtAnim) {
+          target.spritePlayer.play('hurt', { restart: true, returnTo: 'idle' });
+        }
       } else {
         this.triggerEntityDeath(target);
       }
@@ -2016,10 +1915,23 @@ export class CombatEngine {
 
           if (isParryPerfect) {
             const pCfg = DEFENSE_QTE_CONFIG.grades.PERFECT;
+            const passiveEff = this.getActiveSpiritPassive().effects;
+            this.addFusionEnergy(FUSION_CONFIG.energyGain.perfectParry);
             const reducedDmg = Math.max(1, Math.round(result.damage * pCfg.damageMultiplier));
             const dmgInfo = this.applyDamageToAlly(targetAlly, reducedDmg, {
               skipRageGain: true,
+              skipHurtAnim: true,
             });
+            const counterColor =
+              this.player.fusion?.active && this.player.fusion.palette?.primary
+                ? this.player.fusion.palette.primary
+                : '#ffe066';
+            this.player.parryAction = {
+              type: 'counter',
+              elapsed: 0,
+              duration: 0.34,
+              color: counterColor,
+            };
             this.player.rage = clamp(
               this.player.rage + pCfg.rageGain,
               0,
@@ -2049,21 +1961,44 @@ export class CombatEngine {
               );
             }
 
-            // Immediate Counter-Attack (60% ATK) + high Break damage
+            // Immediate Counter-Attack (60% ATK, boosted by Gale Griffin passive) + high Break damage
             if (enemy.hp > 0 && this.player.hp > 0) {
+              const counterMult = pCfg.counterMultiplier * (1 + (passiveEff.parryCounterDmgPct || 0));
               const counterRes = this.calculateDamage(
                 this.player,
                 enemy,
-                { multiplier: pCfg.counterMultiplier },
+                { multiplier: counterMult },
                 { grade: 'NONE', multiplier: 1.0 }
               );
               enemy.hp = Math.max(0, enemy.hp - counterRes.damage);
               enemy.impactFlash = 1.0;
               this.stats.totalDamage += counterRes.damage;
               if (counterRes.isCrit) this.stats.crits += 1;
-              this.applyBreakDamage(enemy, pCfg.counterBreakDamage);
+              const counterBreak = Math.round(
+                pCfg.counterBreakDamage * (1 + (passiveEff.breakDamagePct || 0))
+              );
+              this.applyBreakDamage(enemy, counterBreak);
               this.gainBossRageOnHit(enemy);
-              this.emitVfx('slash_fire', 'slash', enemy.x, enemy.y, '#ffe066', 1.12, {
+              if (
+                enemy.hp > 0 &&
+                passiveEff.onHitBurnChance > 0 &&
+                Math.random() < passiveEff.onHitBurnChance
+              ) {
+                upsertStatus(enemy, {
+                  type: 'burn',
+                  label: 'Thiêu Đốt',
+                  value: passiveEff.onHitBurnValue || 0.25,
+                  duration: passiveEff.onHitBurnDuration || 2,
+                });
+                this.emitFloatingText(
+                  enemy.x,
+                  enemy.y - (enemy.headHeight || 168) * enemy.scale - 52,
+                  'THIÊU ĐỐT!',
+                  EFFECT_COLORS.burn,
+                  18
+                );
+              }
+              this.emitVfx('slash_fire', 'slash', enemy.x, enemy.y, counterColor, 1.12, {
                 isPerfect: true,
               });
               this.emitFloatingText(
@@ -2083,15 +2018,22 @@ export class CombatEngine {
                 counterHurtEnemy = true;
               }
               this.emitTicker(
-                `⚡ PARRY HOÀN HẢO! Giảm 80% ST, +15 Nộ & Phản Đòn ${counterRes.damage} ST!`
+                `⚡ PARRY HOÀN HẢO! Giảm 80% ST, +15 Nộ, +25 Đồng Hóa & Phản Đòn ${counterRes.damage} ST!`
               );
             }
           } else if (isParryGood) {
             const gCfg = DEFENSE_QTE_CONFIG.grades.GOOD;
+            this.addFusionEnergy(FUSION_CONFIG.energyGain.damageTaken);
             const reducedDmg = Math.max(1, Math.round(result.damage * gCfg.damageMultiplier));
             const dmgInfo = this.applyDamageToAlly(targetAlly, reducedDmg, {
               skipRageGain: true,
             });
+            this.player.parryAction = {
+              type: 'guard',
+              elapsed: 0,
+              duration: 0.24,
+              color: '#69f0ae',
+            };
             this.player.rage = clamp(
               this.player.rage + gCfg.rageGain,
               0,
@@ -2121,6 +2063,9 @@ export class CombatEngine {
             this.emitTicker(`🛡 Chắn đòn tốt! Giảm 40% sát thương & hồi +5 Nộ.`);
           } else {
             const dmgInfo = this.applyDamageToAlly(targetAlly, result.damage);
+            if (targetAlly.kind === 'player') {
+              this.addFusionEnergy(FUSION_CONFIG.energyGain.damageTaken);
+            }
             this.emitSfx('skill', {
               vfxType: skill.vfxType,
               isCrit: isBossSpecial || result.isCrit,
@@ -2224,6 +2169,7 @@ export class CombatEngine {
 
     const aliveEnemies = this.getAliveEnemies();
     if (aliveEnemies.length === 0) {
+      this.endFusion({ silent: true });
       this.fsm.transition(BATTLE_STATES.BATTLE_END, { outcome: 'VICTORY' });
       this.emitSfx('victory');
       this.emitTicker(`Chiến thắng ${this.stageData.name}!`);
@@ -2239,6 +2185,7 @@ export class CombatEngine {
     }
 
     if (this.player.hp <= 0) {
+      this.endFusion({ silent: true });
       this.fsm.transition(BATTLE_STATES.BATTLE_END, { outcome: 'DEFEAT' });
       this.emitSfx('defeat');
       this.emitTicker(`Bạn đã thất bại ở ${this.stageData.name}. Hãy thử lại hoặc đổi Class!`);
@@ -2354,6 +2301,23 @@ export class CombatEngine {
       const shield = getStatus(defender, 'shield');
       if (shield) {
         dmg *= 1 - shield.value;
+      }
+    }
+
+    // Spirit passive damage modifiers (bonus vs Burn/Broken & damage reduction)
+    if (attacker.kind === 'player') {
+      const atkPassive = this.getActiveSpiritPassive().effects;
+      if (
+        atkPassive.bonusDmgVsBurnOrBrokenPct > 0 &&
+        (defender.isBroken || Boolean(getStatus(defender, 'burn')))
+      ) {
+        dmg *= 1 + atkPassive.bonusDmgVsBurnOrBrokenPct;
+      }
+    }
+    if (defender.kind === 'player') {
+      const defPassive = this.getActiveSpiritPassive().effects;
+      if (defPassive.damageReductionPct > 0) {
+        dmg *= Math.max(0.25, 1 - defPassive.damageReductionPct);
       }
     }
 

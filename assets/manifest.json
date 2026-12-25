@@ -266,6 +266,36 @@
       "height": 1512
     }
   },
+  "assimilationSheets": {
+    "knight": {
+      "src": "assets/assimilation/knight_5star_sheet.png",
+      "cols": 3,
+      "topCropRatio": 0.245,
+      "width": 2688,
+      "height": 1512
+    },
+    "mage": {
+      "src": "assets/assimilation/mage_5star_sheet.png",
+      "cols": 3,
+      "topCropRatio": 0.24,
+      "width": 2688,
+      "height": 1512
+    },
+    "archer": {
+      "src": "assets/assimilation/archer_5star_sheet.png",
+      "cols": 3,
+      "topCropRatio": 0.24,
+      "width": 2688,
+      "height": 1512
+    },
+    "dual_blade": {
+      "src": "assets/assimilation/dual_blade_5star_sheet.png",
+      "cols": 3,
+      "topCropRatio": 0.24,
+      "width": 2688,
+      "height": 1512
+    }
+  },
   "companions": {},
   "wings": {
     "angel_gold": {

@@ -514,7 +514,7 @@ export class BattleRenderer {
       }
     }
 
-    if (state.companion) {
+    if (state.companion && state.companion.fusionState !== 'merged' && state.companion.fusionState !== 'merging') {
       const compShadowR = Math.round((state.companion.renderHeight || 113) * 0.34);
       const compShadowY = state.companion.y + 3;
       drawShadowEllipse(state.companion.x, compShadowY, compShadowR, Math.round(compShadowR * 0.28), 0.46);
@@ -578,8 +578,9 @@ export class BattleRenderer {
   // Layer 3: Wings & Rear Auras (companion halo is drawn on its own aerial layer inside drawEntities)
   drawWingsAndAuras(ctx, state, time) {
     const heroForeground = Boolean(state.player && state.player.isAttackingForeground);
+    const heroFusion = this.getHeroFusionRenderConfig(state.player, state.companion);
 
-    if (state.player && !heroForeground) {
+    if (state.player && !heroForeground && !heroFusion?.hasAssimilationSprite) {
       this.drawPlayerWings(ctx, state.player, state.wingsPlayer, time);
     }
 
@@ -1177,7 +1178,8 @@ export class BattleRenderer {
     ctx.restore();
   }
 
-  computeEntityMotion(entity, time) {
+  computeEntityMotion(entity, time, options = {}) {
+    const { forceProceduralMotion = false } = options;
     const dir = entity.facing === 'left' ? -1 : 1;
     let offsetX = 0;
     let offsetY = 0;
@@ -1185,6 +1187,9 @@ export class BattleRenderer {
     let scaleY = 1;
     let flash = 0;
     let castGlow = 0;
+    let actionFlash = 0;
+    let parryFlash = 0;
+    let parryColor = null;
     let rotation = 0;
     let alpha = 1;
 
@@ -1192,14 +1197,31 @@ export class BattleRenderer {
     const anim = sp ? sp.currentAnim : 'idle';
     const progress = sp ? sp.getProgress() : 0;
     const usingSheet = Boolean(sp && typeof sp.isUsingSpriteSheet === 'function' && sp.isUsingSpriteSheet());
+    const effectiveUsingSheet = forceProceduralMotion ? false : usingSheet;
 
     if (anim === 'attack') {
       const lunge = Math.sin(progress * Math.PI);
       const inMeleeAttack = Boolean(entity.dashState && entity.dashState.phase === 'attack');
-      if (inMeleeAttack) {
+      if (forceProceduralMotion) {
+        const strike = Math.sin(Math.min(1, progress * 1.15) * Math.PI);
+        if (inMeleeAttack) {
+          offsetX = dir * strike * 26;
+          offsetY = -lunge * 12;
+          rotation = dir * strike * 0.15;
+          scaleX = 1 + lunge * 0.08;
+          scaleY = 1 - lunge * 0.04;
+        } else {
+          offsetX = dir * lunge * 34;
+          offsetY = -lunge * 14;
+          rotation = dir * lunge * 0.09;
+          scaleX = 1 + lunge * 0.06;
+          scaleY = 1 + lunge * 0.03;
+        }
+        actionFlash = lunge;
+      } else if (inMeleeAttack) {
         offsetX = dir * lunge * 6;
         offsetY = 0;
-      } else if (usingSheet) {
+      } else if (effectiveUsingSheet) {
         offsetX = dir * lunge * (entity.isCompanion ? 20 : 18);
         offsetY = 0;
       } else {
@@ -1212,13 +1234,18 @@ export class BattleRenderer {
     } else if (anim === 'cast') {
       const wave = Math.sin(progress * Math.PI);
       castGlow = wave;
-      if (entity.isCompanion) {
+      if (forceProceduralMotion) {
+        offsetY = -wave * 20;
+        scaleX = 1 + wave * 0.06;
+        scaleY = 1 + wave * 0.07;
+        actionFlash = wave * 0.85;
+      } else if (entity.isCompanion) {
         offsetX = dir * wave * 165;
         offsetY = -wave * 32;
         rotation = dir * wave * 0.14;
         scaleX = 1 + wave * 0.12;
         scaleY = 1 + wave * 0.12;
-      } else if (usingSheet) {
+      } else if (effectiveUsingSheet) {
         offsetY = -wave * 6;
       } else {
         offsetY = -wave * 14;
@@ -1227,17 +1254,24 @@ export class BattleRenderer {
       }
     } else if (anim === 'hurt') {
       const recoil = Math.sin(progress * Math.PI);
-      const mult = usingSheet ? 0.35 : 1.0;
-      offsetX = -dir * recoil * 22 * mult;
-      offsetY = -Math.abs(Math.sin(progress * Math.PI * 2)) * 4 * mult;
-      flash = recoil * 0.72;
-      if (!usingSheet) {
-        rotation = -dir * recoil * 0.12;
+      if (forceProceduralMotion) {
+        offsetX = -dir * recoil * 24;
+        offsetY = -Math.abs(Math.sin(progress * Math.PI * 2)) * 5;
+        rotation = -dir * recoil * 0.11;
+        flash = recoil * 0.78;
+      } else {
+        const mult = effectiveUsingSheet ? 0.35 : 1.0;
+        offsetX = -dir * recoil * 22 * mult;
+        offsetY = -Math.abs(Math.sin(progress * Math.PI * 2)) * 4 * mult;
+        flash = recoil * 0.72;
+        if (!effectiveUsingSheet) {
+          rotation = -dir * recoil * 0.12;
+        }
       }
     } else if (anim === 'death') {
       const p = Math.max(0, Math.min(1, progress));
       const fadeBase = typeof entity.deathFade === 'number' ? entity.deathFade : 1;
-      if (usingSheet) {
+      if (effectiveUsingSheet) {
         alpha = fadeBase;
       } else {
         const eased = 1 - Math.pow(1 - p, 2);
@@ -1250,14 +1284,48 @@ export class BattleRenderer {
     } else {
       const phase = entity.idlePhase || 0;
       const breath = Math.sin(time * 2.8 + phase);
-      const breathAmp = usingSheet ? 0.008 : 0.018;
+      const breathAmp = effectiveUsingSheet ? 0.008 : 0.018;
       scaleY = 1 + breath * breathAmp;
       scaleX = 1 - breath * (breathAmp * 0.55);
+      if (forceProceduralMotion) {
+        offsetY = Math.sin(time * 3.0 + phase) * 3.5;
+      }
     }
 
-    // Subtle forward lean while dashing in for melee strike
+    // Forward lean while dashing in for melee strike (stronger on locked assimilation sprite)
     if (entity.dashState && entity.dashState.phase === 'dash_in') {
-      rotation += dir * 0.04;
+      if (forceProceduralMotion) {
+        rotation += dir * 0.11;
+        scaleX *= 1.05;
+        scaleY *= 0.96;
+      } else {
+        rotation += dir * 0.04;
+      }
+    } else if (forceProceduralMotion && entity.dashState && entity.dashState.phase === 'return') {
+      rotation -= dir * 0.07;
+    }
+
+    // Parry / Counter motion overlay on Hero
+    if (entity.parryAction && entity.parryAction.elapsed < entity.parryAction.duration) {
+      const p = Math.max(
+        0,
+        Math.min(1, entity.parryAction.elapsed / Math.max(0.05, entity.parryAction.duration))
+      );
+      const wave = Math.sin(p * Math.PI);
+      if (entity.parryAction.type === 'counter') {
+        offsetX += dir * wave * 42;
+        offsetY -= wave * 14;
+        rotation += dir * wave * 0.14;
+        scaleX *= 1 + wave * 0.07;
+        scaleY *= 1 - wave * 0.03;
+        parryFlash = wave;
+        parryColor = entity.parryAction.color || '#ffe066';
+      } else if (entity.parryAction.type === 'guard') {
+        offsetX -= dir * wave * 10;
+        rotation -= dir * wave * 0.06;
+        parryFlash = wave * 0.65;
+        parryColor = entity.parryAction.color || '#69f0ae';
+      }
     }
 
     // Continuous rhythmic ~1.5s sine hovering (amplitude 4.5px) for spirit companion
@@ -1268,13 +1336,252 @@ export class BattleRenderer {
       rotation += Math.sin(time * 2.1 + phase) * 0.025;
     }
 
-    return { offsetX, offsetY, scaleX, scaleY, flash, castGlow, rotation, alpha };
+    return {
+      offsetX,
+      offsetY,
+      scaleX,
+      scaleY,
+      flash,
+      castGlow,
+      actionFlash,
+      parryFlash,
+      parryColor,
+      rotation,
+      alpha,
+    };
+  }
+
+  // Separated Fusion (Đồng Hóa) render config hook — resolves cached 5★ class×spirit transformation sprites.
+  getHeroFusionRenderConfig(player, companion = null) {
+    if (!player || !player.fusion || !player.fusion.active) return null;
+    const spiritId = player.fusion.spiritId;
+    const isMerged = !companion || companion.fusionState !== 'merging';
+    const classId = player.id || player.archetype;
+    const assimilationSprite =
+      isMerged &&
+      this.assetLoader &&
+      typeof this.assetLoader.getAssimilationSprite === 'function'
+        ? this.assetLoader.getAssimilationSprite(classId, spiritId)
+        : null;
+    const customSpriteAnims =
+      spiritId && this.assetLoader && typeof this.assetLoader.getCharacterAnims === 'function'
+        ? this.assetLoader.getCharacterAnims(`fusion_${spiritId}`)
+        : null;
+    return {
+      spiritId,
+      rarity: player.fusion.rarity || 3,
+      element: player.fusion.element || 'fire',
+      palette: player.fusion.palette || {
+        primary: '#f59e0b',
+        secondary: '#fde68a',
+        accent: '#fffbeb',
+      },
+      scaleMultiplier: player.fusionVisualScale || (assimilationSprite ? 1.13 : 1.1),
+      assimilationSprite,
+      hasAssimilationSprite: Boolean(assimilationSprite),
+      isMerged,
+      customSpriteAnims,
+    };
+  }
+
+  drawAssimilationSprite(ctx, sprite, x, y, options = {}) {
+    if (!sprite || !sprite.canvas) return false;
+    const {
+      scale = 1,
+      scaleX = 1,
+      scaleY = 1,
+      flipX = false,
+      alpha = 1,
+      rotation = 0,
+      offsetX = 0,
+      offsetY = 0,
+      blend = 'source-over',
+      filter = null,
+    } = options;
+
+    const dw = sprite.renderWidth;
+    const dh = sprite.renderHeight;
+    const drawX = -dw * sprite.anchorX;
+    const drawY = -dh * sprite.anchorY;
+
+    ctx.save();
+    ctx.globalAlpha *= alpha;
+    ctx.globalCompositeOperation = blend || 'source-over';
+    if (filter && filter !== 'none' && 'filter' in ctx) {
+      ctx.filter = filter;
+    }
+    ctx.translate(x + offsetX, y + offsetY);
+    if (rotation) ctx.rotate(rotation);
+    ctx.scale((flipX ? -1 : 1) * scale * scaleX, scale * scaleY);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(sprite.canvas, 0, 0, sprite.width, sprite.height, drawX, drawY, dw, dh);
+    ctx.restore();
+    return true;
+  }
+
+  drawHeroFusionAuraBack(ctx, player, fusionCfg, time) {
+    if (!player || !fusionCfg) return;
+    const x = player.x;
+    const y = player.y;
+    const pal = fusionCfg.palette;
+    const intensity = fusionCfg.rarity >= 5 ? 1.2 : fusionCfg.rarity >= 4 ? 1.05 : 0.9;
+    const pulse = 0.8 + 0.2 * Math.sin(time * 5.2);
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+
+    // Perspective elemental ground circle
+    ctx.save();
+    ctx.translate(x, y + 4);
+    ctx.scale(1, 0.3);
+    const groundR = 112 * player.scale * intensity;
+    const gGrad = ctx.createRadialGradient(0, 0, groundR * 0.1, 0, 0, groundR * 1.45);
+    gGrad.addColorStop(0, pal.accent);
+    gGrad.addColorStop(0.45, pal.primary);
+    gGrad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.globalAlpha = 0.56 * pulse;
+    ctx.fillStyle = gGrad;
+    ctx.beginPath();
+    ctx.arc(0, 0, groundR * 1.45, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.rotate(time * 1.9);
+    ctx.globalAlpha = 0.92;
+    ctx.strokeStyle = pal.accent;
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(0, 0, groundR, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = pal.primary;
+    ctx.lineWidth = 3;
+    ctx.setLineDash([16, 12]);
+    ctx.beginPath();
+    ctx.arc(0, 0, groundR * 0.82, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    // Rising vertical aura pillar
+    const pillarW = 78 * player.scale * intensity;
+    const pillarH = 265 * player.scale;
+    const pillarGrad = ctx.createLinearGradient(x, y + 6, x, y - pillarH);
+    pillarGrad.addColorStop(0, `${pal.primary}aa`);
+    pillarGrad.addColorStop(0.55, `${pal.secondary}55`);
+    pillarGrad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.globalAlpha = 0.55 * pulse;
+    ctx.fillStyle = pillarGrad;
+    ctx.beginPath();
+    ctx.moveTo(x - pillarW, y + 6);
+    ctx.quadraticCurveTo(x - pillarW * 1.18, y - pillarH * 0.45, x - pillarW * 0.45, y - pillarH);
+    ctx.lineTo(x + pillarW * 0.45, y - pillarH);
+    ctx.quadraticCurveTo(x + pillarW * 1.18, y - pillarH * 0.45, x + pillarW, y + 6);
+    ctx.closePath();
+    ctx.fill();
+
+    // Rotating elemental sigil halo behind shoulders
+    ctx.save();
+    ctx.translate(x, y - 122 * player.scale);
+    ctx.rotate(-time * 1.5);
+    const sigilR = 96 * player.scale * intensity;
+    ctx.globalAlpha = 0.66 * pulse;
+    ctx.strokeStyle = pal.primary;
+    ctx.lineWidth = 3.2;
+    ctx.setLineDash([14, 10]);
+    ctx.beginPath();
+    ctx.arc(0, 0, sigilR, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.rotate(time * 2.8);
+    ctx.strokeStyle = pal.accent;
+    ctx.lineWidth = 2;
+    const spikes = fusionCfg.rarity >= 5 ? 8 : 6;
+    for (let i = 0; i < spikes; i += 1) {
+      const a = (i * Math.PI * 2) / spikes;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a) * sigilR * 0.84, Math.sin(a) * sigilR * 0.84);
+      ctx.lineTo(Math.cos(a) * sigilR * 1.08, Math.sin(a) * sigilR * 1.08);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    ctx.restore();
+  }
+
+  drawHeroFusionParticlesFront(ctx, player, fusionCfg, time) {
+    if (!player || !fusionCfg) return;
+    const pal = fusionCfg.palette;
+    const element = fusionCfg.element || 'fire';
+    const count = fusionCfg.rarity >= 5 ? 22 : fusionCfg.rarity >= 4 ? 19 : 16;
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < count; i += 1) {
+      const seed = i * 2.13;
+      const cycle = (time * (0.55 + (i % 4) * 0.1) + i / count) % 1;
+      const orbitAngle = time * (2.1 + (i % 3) * 0.45) + seed;
+      const rx = (52 + (i % 4) * 20) * player.scale;
+      const px = player.x + Math.cos(orbitAngle) * rx;
+      const py = player.y - 16 - cycle * 228 * player.scale + Math.sin(orbitAngle * 1.6) * 10;
+      const alpha = Math.sin(cycle * Math.PI) * 0.9;
+      if (alpha <= 0.05) continue;
+
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = i % 3 === 0 ? pal.accent : i % 2 === 0 ? pal.primary : pal.secondary;
+      ctx.strokeStyle = pal.accent;
+
+      if (element === 'ice' || element === 'water') {
+        ctx.rotate(time * 2.8 + seed);
+        ctx.beginPath();
+        ctx.moveTo(0, -7);
+        ctx.lineTo(4.2, 0);
+        ctx.lineTo(0, 7);
+        ctx.lineTo(-4.2, 0);
+        ctx.closePath();
+        ctx.fill();
+      } else if (element === 'lightning') {
+        ctx.rotate(Math.sin(time * 8 + seed) * 0.9);
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(-4, -8);
+        ctx.lineTo(3, -1);
+        ctx.lineTo(-2, 2);
+        ctx.lineTo(5, 9);
+        ctx.stroke();
+      } else if (element === 'wind') {
+        ctx.rotate(-0.5 + Math.sin(time * 4 + seed) * 0.25);
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 12, 2.2, 0, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (element === 'wood') {
+        ctx.rotate(Math.sin(time * 3.2 + seed) * 1.1);
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 6.5, 3, 0, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (element === 'earth') {
+        ctx.rotate(time * 1.8 + seed);
+        ctx.fillRect(-4, -4, 8, 8);
+      } else {
+        // fire ember droplet
+        ctx.beginPath();
+        ctx.arc(0, 0, 3.2 + (i % 3) * 1.3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+    ctx.restore();
   }
 
   // Layer 4: Characters & Enemies (depth-sorted by ground y)
   drawEntities(ctx, state, time) {
     const list = [];
-    if (state.companion) list.push(state.companion);
+    if (state.companion && state.companion.fusionState !== 'merged') {
+      list.push(state.companion);
+    }
     if (state.player) list.push(state.player);
     if (Array.isArray(state.troops)) {
       for (const troop of state.troops) {
@@ -1288,6 +1595,7 @@ export class BattleRenderer {
     }
 
     const zRank = (e) => {
+      if (e.isCompanion && e.fusionState === 'merging') return 3;
       if (e.isAttackingForeground) return 2;
       return 0;
     };
@@ -1296,24 +1604,37 @@ export class BattleRenderer {
     const overheadQueue = [];
     for (const entity of list) {
       // Draw translucent afterimage trails behind dashing melee attacker
+      const entityFusion =
+        entity.kind === 'player' ? this.getHeroFusionRenderConfig(entity, state.companion) : null;
       if (entity.dashState && Array.isArray(entity.dashState.afterimages) && entity.dashState.afterimages.length > 0) {
         const flipX = entity.facing === 'left';
         for (const ghost of entity.dashState.afterimages) {
-          if (ghost.alpha <= 0.02 || !entity.spritePlayer) continue;
-          entity.spritePlayer.draw(ctx, ghost.x, ghost.y, {
-            scale: entity.scale,
-            flipX,
-            alpha: ghost.alpha * 0.36,
-            filter: entity.activeSpriteFilter || null,
-          });
+          if (ghost.alpha <= 0.02) continue;
+          if (entityFusion?.hasAssimilationSprite) {
+            this.drawAssimilationSprite(ctx, entityFusion.assimilationSprite, ghost.x, ghost.y, {
+              scale: entity.scale * entityFusion.scaleMultiplier,
+              flipX,
+              alpha: ghost.alpha * 0.36,
+              filter: entity.activeSpriteFilter || null,
+            });
+          } else if (entity.spritePlayer) {
+            entity.spritePlayer.draw(ctx, ghost.x, ghost.y, {
+              scale: entity.scale,
+              flipX,
+              alpha: ghost.alpha * 0.36,
+              filter: entity.activeSpriteFilter || null,
+            });
+          }
         }
       }
 
       // Draw Player equipment aura + wings right behind foreground-dashing entities
       if (entity.kind === 'player' && entity.isAttackingForeground) {
         this.drawPlayerEquipmentAura(ctx, entity, time);
-        this.drawPlayerWings(ctx, entity, state.wingsPlayer, time);
-      } else if (entity.isCompanion) {
+        if (!entityFusion?.hasAssimilationSprite) {
+          this.drawPlayerWings(ctx, entity, state.wingsPlayer, time);
+        }
+      } else if (entity.isCompanion && entity.fusionState !== 'merging') {
         const h = entity.renderHeight || 113;
         const bobY = Math.sin(time * ((Math.PI * 2) / 1.5) + (entity.idlePhase || 0)) * 4.5;
         const isFull = entity.rage >= entity.maxRage;
@@ -1331,6 +1652,12 @@ export class BattleRenderer {
       const coords = this.drawSingleEntity(ctx, entity, state, time);
       if (entity.kind === 'player' && entity.hp > 0) {
         this.drawPlayerEquipmentParticles(ctx, entity, time);
+        if (entityFusion) {
+          this.drawHeroFusionParticlesFront(ctx, entity, entityFusion, time);
+        }
+      }
+      if (entity.isCompanion && entity.fusionState === 'merging') {
+        continue;
       }
       if (entity.hp > 0 || entity.isCompanion || entity.isTroop) {
         overheadQueue.push({ entity, coords });
@@ -1427,7 +1754,12 @@ export class BattleRenderer {
   }
 
   drawSingleEntity(ctx, entity, state, time) {
-    const motion = this.computeEntityMotion(entity, time);
+    const fusionCfg =
+      entity.kind === 'player' ? this.getHeroFusionRenderConfig(entity, state.companion) : null;
+    const isLockedAssimilation = Boolean(fusionCfg?.hasAssimilationSprite);
+    const motion = this.computeEntityMotion(entity, time, {
+      forceProceduralMotion: isLockedAssimilation,
+    });
     const drawX = entity.x + motion.offsetX;
     const drawY = entity.y + motion.offsetY;
     const flipX = entity.facing === 'left';
@@ -1482,23 +1814,107 @@ export class BattleRenderer {
       ctx.restore();
     }
 
+    if (fusionCfg) {
+      this.drawHeroFusionAuraBack(ctx, entity, fusionCfg, time);
+    }
+
+    let mergeScale = 1;
+    let mergeAlpha = 1;
+    if (entity.isCompanion && entity.fusionState === 'merging' && entity.mergeAnim) {
+      const mt = Math.max(0, Math.min(1, entity.mergeAnim.elapsed / Math.max(0.05, entity.mergeAnim.duration)));
+      mergeScale = 1 - 0.55 * mt;
+      mergeAlpha = 1 - 0.15 * mt;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = 0.65 * (1 - mt * 0.4);
+      const mGrad = ctx.createRadialGradient(drawX, drawY - 36, 4, drawX, drawY - 36, 62);
+      mGrad.addColorStop(0, '#ffffff');
+      mGrad.addColorStop(0.5, entity.palette?.primary || '#ffe066');
+      mGrad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = mGrad;
+      ctx.beginPath();
+      ctx.arc(drawX, drawY - 36, 62, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    const effectiveScale =
+      entity.scale *
+      (fusionCfg ? fusionCfg.scaleMultiplier : entity.kind === 'player' ? entity.fusionVisualScale || 1 : 1) *
+      mergeScale;
+
     const troopDefeated = Boolean(entity.isTroop && entity.isDefeated);
-    const drawFilter = troopDefeated
+    const flashPeak = isLockedAssimilation
+      ? Math.max(motion.actionFlash || 0, motion.parryFlash || 0, motion.flash || 0, entity.impactFlash || 0)
+      : 0;
+    let drawFilter = troopDefeated
       ? 'grayscale(0.75) brightness(0.65)'
       : entity.activeSpriteFilter || null;
-    const drawAlpha = troopDefeated ? motion.alpha * 0.48 : motion.alpha;
+    if (isLockedAssimilation && !troopDefeated && flashPeak > 0.06) {
+      const brightnessVal = (1 + flashPeak * 0.38).toFixed(2);
+      drawFilter = drawFilter ? `${drawFilter} brightness(${brightnessVal})` : `brightness(${brightnessVal})`;
+    }
+    const drawAlpha = (troopDefeated ? motion.alpha * 0.48 : motion.alpha) * mergeAlpha;
 
-    const drewSprite =
-      entity.spritePlayer &&
-      entity.spritePlayer.draw(ctx, drawX, drawY, {
-        scale: entity.scale,
+    const drawCurrentHeroSprite = (opts) => {
+      if (isLockedAssimilation) {
+        return this.drawAssimilationSprite(ctx, fusionCfg.assimilationSprite, drawX, drawY, opts);
+      }
+      return entity.spritePlayer ? entity.spritePlayer.draw(ctx, drawX, drawY, opts) : false;
+    };
+
+    const drewSprite = drawCurrentHeroSprite({
+      scale: effectiveScale,
+      scaleX: motion.scaleX,
+      scaleY: motion.scaleY,
+      flipX,
+      alpha: drawAlpha,
+      rotation: motion.rotation,
+      filter: drawFilter,
+    });
+
+    // Additive elemental rim pass when Hero is in Fusion (Đồng Hóa) state
+    if (drewSprite && fusionCfg) {
+      const rimAlpha = isLockedAssimilation
+        ? Math.min(0.62, 0.22 + flashPeak * 0.38)
+        : 0.24;
+      ctx.save();
+      drawCurrentHeroSprite({
+        scale: effectiveScale * 1.02,
         scaleX: motion.scaleX,
         scaleY: motion.scaleY,
         flipX,
-        alpha: drawAlpha,
+        alpha: rimAlpha,
         rotation: motion.rotation,
-        filter: drawFilter,
+        blend: 'lighter',
       });
+      ctx.restore();
+    }
+
+    // Elemental/white flash aura during locked assimilation attack, skill, or parry/counter
+    if (isLockedAssimilation && (motion.parryFlash > 0.05 || motion.actionFlash > 0.25)) {
+      const burstStrength = Math.max(motion.parryFlash || 0, (motion.actionFlash || 0) * 0.72);
+      const burstColor = motion.parryColor || fusionCfg.palette?.primary || '#ffe066';
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = Math.min(0.68, burstStrength * 0.56) * motion.alpha;
+      const bGrad = ctx.createRadialGradient(
+        drawX,
+        drawY - 122 * effectiveScale,
+        10,
+        drawX,
+        drawY - 122 * effectiveScale,
+        136 * effectiveScale
+      );
+      bGrad.addColorStop(0, '#ffffff');
+      bGrad.addColorStop(0.42, burstColor);
+      bGrad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = bGrad;
+      ctx.beginPath();
+      ctx.arc(drawX, drawY - 122 * effectiveScale, 136 * effectiveScale, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
 
     // Subtle additive rim pass on high-tier enhanced weapons (+11 ~ +15)
     if (
@@ -1508,8 +1924,8 @@ export class BattleRenderer {
       entity.weaponVisual.enhanceLevel >= 11
     ) {
       ctx.save();
-      entity.spritePlayer.draw(ctx, drawX, drawY, {
-        scale: entity.scale * 1.015,
+      drawCurrentHeroSprite({
+        scale: effectiveScale * 1.015,
         scaleX: motion.scaleX,
         scaleY: motion.scaleY,
         flipX,
@@ -1522,9 +1938,9 @@ export class BattleRenderer {
 
     if (!drewSprite) {
       ctx.save();
-      ctx.globalAlpha *= motion.alpha;
+      ctx.globalAlpha *= drawAlpha;
       ctx.translate(drawX, drawY);
-      ctx.scale((flipX ? -1 : 1) * entity.scale * motion.scaleX, entity.scale * motion.scaleY);
+      ctx.scale((flipX ? -1 : 1) * effectiveScale * motion.scaleX, effectiveScale * motion.scaleY);
       if (motion.rotation) ctx.rotate(flipX ? -motion.rotation : motion.rotation);
 
       if (entity.isCompanion) {
@@ -2202,7 +2618,7 @@ export class BattleRenderer {
 
     if (isFull) {
       const textY = readyY !== null ? readyY : y - 25;
-      this.drawCrispText(ctx, 'SẴN SÀNG [Q]', x, textY, {
+      this.drawCrispText(ctx, 'ĐỒNG HÓA [Q]', x, textY, {
         font: `800 10.5px ${CANVAS_FONT}`,
         fillStyle: companion.palette.accent,
         strokeStyle: '#000000',

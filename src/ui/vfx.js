@@ -507,6 +507,108 @@ export class VfxSystem {
     }
   }
 
+  spawnFusionBurst({
+    x,
+    y,
+    primaryColor = '#ffe066',
+    secondaryColor = '#ffffff',
+    accentColor = '#fff8d6',
+    element = 'fire',
+  }) {
+    const centerY = y - 100;
+    const vfxType =
+      element === 'ice' || element === 'water'
+        ? 'frost_nova'
+        : element === 'lightning'
+          ? 'thunder'
+          : element === 'wind'
+            ? 'arrow_rain'
+            : 'fire_burst';
+
+    // Ground elemental circle decal
+    this.spawnGroundDecal({
+      x,
+      y,
+      vfxType,
+      color: primaryColor,
+      scale: 1.32,
+      isUltimate: true,
+      style: 'magic_circle',
+      duration: 0.78,
+    });
+
+    // 3 expanding shockwave rings (ground + 2 radial rings)
+    this.rings.push({
+      x,
+      y: y + 6,
+      color: primaryColor,
+      radius: 20,
+      maxRadius: 175,
+      lineWidth: 6.5,
+      flattenY: 0.3,
+      elapsed: 0,
+      duration: 0.54,
+    });
+    this.rings.push({
+      x,
+      y: centerY,
+      color: primaryColor,
+      radius: 16,
+      maxRadius: 148,
+      lineWidth: 5.5,
+      flattenY: 1,
+      elapsed: 0,
+      duration: 0.44,
+    });
+    this.rings.push({
+      x,
+      y: centerY,
+      color: accentColor,
+      radius: 10,
+      maxRadius: 172,
+      lineWidth: 3.6,
+      flattenY: 1,
+      elapsed: -0.05,
+      duration: 0.48,
+    });
+
+    // Radial elemental particle burst
+    const shape =
+      element === 'ice' || element === 'water'
+        ? 'shard'
+        : element === 'lightning' || element === 'wind'
+          ? 'bolt'
+          : element === 'earth' || element === 'wood'
+            ? 'rune'
+            : 'ember';
+    const count = 28;
+    for (let i = 0; i < count; i += 1) {
+      if (this.particles.length >= MAX_PARTICLES) {
+        this.particles.shift();
+      }
+      const angle = (i * Math.PI * 2) / count + rand(-0.18, 0.18);
+      const speed = rand(120, 310);
+      this.particles.push({
+        x: x + Math.cos(angle) * 14,
+        y: centerY + Math.sin(angle) * 14,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - rand(20, 90),
+        size: rand(3.5, 7.2),
+        color: i % 3 === 0 ? accentColor : i % 2 === 0 ? primaryColor : secondaryColor,
+        shape,
+        gravity: -45,
+        drag: 0.94,
+        swayAmp: rand(12, 30),
+        swayFreq: rand(3, 6),
+        swayPhase: rand(0, Math.PI * 2),
+        rotation: rand(0, Math.PI * 2),
+        spin: rand(-7, 7),
+        elapsed: 0,
+        duration: rand(0.45, 0.9),
+      });
+    }
+  }
+
   spawnFloatingText(x, y, text, color = '#ffe082', fontSize = 24, options = {}) {
     const variant = options.variant || 'normal';
     let targetY = y;

@@ -160,7 +160,7 @@
             <div class="companion-select-header">
               <span class="companion-select-title">ANH LINH ĐÃ SỞ HỮU (1 Ô RA TRẬN)</span>
               <div class="companion-header-right">
-                <span class="companion-select-hint">Chỉ hiển thị Anh Linh đã sở hữu • Đủ 100 Nộ bấm Q tung Tuyệt Kỹ</span>
+                <span class="companion-select-hint">Nội tại luôn kích hoạt trong trận • Đủ 100 điểm Đồng Hóa bấm [Q] nhập thể (3 lượt)</span>
                 <button id="btn-comp-summon-shortcut" class="btn-mini-bronze astro-btn" type="button">✨ Triệu Hồi Thêm</button>
               </div>
             </div>
@@ -237,9 +237,10 @@
                     <span id="companion-element" class="element-badge">Hỏa</span>
                   </div>
                 </div>
+                <div id="companion-fusion-badge" class="companion-fusion-badge hidden">✦ ĐỒNG HÓA (3 lượt)</div>
                 <div class="bar-track comp-rage-track">
-                  <div id="companion-rage-fill" class="bar-fill comp-rage-fill" style="width: 60%"></div>
-                  <span id="companion-rage-text" class="bar-text small">60 / 100</span>
+                  <div id="companion-rage-fill" class="bar-fill comp-rage-fill" style="width: 0%"></div>
+                  <span id="companion-rage-text" class="bar-text small">ĐỒNG HÓA 0 / 100</span>
                 </div>
               </div>
             </div>
@@ -322,7 +323,7 @@
 
         <!-- Combat Log Ticker -->
         <div id="battle-ticker" class="battle-ticker">
-          Chọn kỹ năng (1–6), Anh Linh (Q), hoặc click trực tiếp vào quái vật để đổi mục tiêu.
+          Chọn kỹ năng (1–6), Đồng Hóa [Q] khi đủ 100 điểm, hoặc click trực tiếp vào quái vật để đổi mục tiêu.
         </div>
 
         <!-- Bottom Action Bar -->
@@ -344,12 +345,12 @@
             <!-- Divider -->
             <div class="bar-divider"></div>
 
-            <!-- Companion Skill Slot (Q) -->
-            <button id="btn-companion-skill" class="skill-slot companion-slot" type="button" title="Tuyệt kỹ Anh Linh (Q)">
+            <!-- Companion Fusion Slot (Q) -->
+            <button id="btn-companion-skill" class="skill-slot companion-slot" type="button" title="Đồng Hóa Anh Linh (Q)">
               <span class="hotkey-badge">Q</span>
               <span id="comp-skill-icon" class="skill-icon">🔥</span>
-              <span id="comp-skill-name" class="skill-name">Anh Linh</span>
-              <span class="skill-cost comp">60/100</span>
+              <span id="comp-skill-name" class="skill-name">Đồng Hóa</span>
+              <span class="skill-cost comp">0/100</span>
             </button>
 
             <!-- Space QTE Keycap Hint -->

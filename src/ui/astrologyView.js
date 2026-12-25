@@ -4,9 +4,11 @@ import {
   RARITY_META,
   SPIRIT_LIST,
   computeSpiritEffectiveStats,
+  computeSpiritPassive,
   formatStars,
   getOwnedSpiritIds,
   getSpiritBreakthrough,
+  getSpiritFusionInfo,
   isSpiritOwned,
 } from '../data/spirits.js';
 import { getSpiritDataUrl } from '../utils/spiritSlicer.js';
@@ -284,7 +286,7 @@ export class AstrologyView {
         <span class="upgrade-feedback${this.feedbackIsError ? ' error' : ' astro-hint'}">
           ${
             this.feedbackText ||
-            'Quay trùng Anh Linh tự động Đột Phá +1 (tối đa +5, mỗi cấp +12% chỉ số cơ bản).'
+            'Quay trùng Anh Linh tự động Đột Phá +1 (tối đa +5, mỗi cấp +12% chỉ số & +10% hiệu quả Nội tại).'
           }
         </span>
         <button id="btn-astro-done" class="btn-secondary-bronze" type="button">Đóng Đài Tinh Chiêm</button>
@@ -304,17 +306,20 @@ export class AstrologyView {
         <div class="astro-banner-badge">★ BANNER TINH TÚ • TỈ LỆ 5★: 3% | 4★: 17% | 3★: 80% ★</div>
         <div class="astro-ssr-showcase">
           ${featured
-            .map(
-              (sp, i) => `
+            .map((sp, i) => {
+              const passive = computeSpiritPassive(sp, 0, 1);
+              return `
                 <div class="astro-ssr-card float-${i}">
                   <div class="astro-ssr-glow" style="background:radial-gradient(circle, ${sp.palette.primary}66 0%, transparent 72%);"></div>
                   ${renderSpiritVisualHtml(sp, 'banner-lg')}
                   <div class="astro-ssr-stars">${formatStars(sp.rarity)}</div>
                   <div class="astro-ssr-name">${sp.name}</div>
                   <span class="element-badge element-${sp.element}">${sp.elementLabel}</span>
+                  <div class="astro-ssr-passive"><strong>✦ Nội tại:</strong> ${passive.description}</div>
+                  <div class="astro-ssr-fusion">⚡ Đồng Hóa: +60% ATK/DEF • Hồi 20% HP • x2 Nội tại</div>
                 </div>
-              `
-            )
+              `;
+            })
             .join('')}
         </div>
         <div class="astro-banner-rules">
@@ -351,10 +356,12 @@ export class AstrologyView {
           const owned = isSpiritOwned(progress, spirit.id);
           const bt = owned ? getSpiritBreakthrough(progress, spirit.id) : 0;
           const stats = computeSpiritEffectiveStats(spirit, bt);
+          const passive = computeSpiritPassive(spirit, bt, 1);
+          const fusion = getSpiritFusionInfo(spirit);
           const isEquipped = owned && spirit.id === equippedId;
           const rarityInfo = RARITY_META[spirit.rarity] || RARITY_META[3];
           return `
-            <div class="astro-coll-card rarity-${spirit.rarity}${owned ? ' owned' : ' unowned'}${isEquipped ? ' equipped' : ''}" title="${spirit.activeSkill.name}: ${spirit.activeSkill.description}">
+            <div class="astro-coll-card rarity-${spirit.rarity}${owned ? ' owned' : ' unowned'}${isEquipped ? ' equipped' : ''}" title="Nội tại: ${passive.description} | Đồng Hóa: ${fusion.summary}">
               <div class="astro-coll-top">
                 <span class="rarity-tag rarity-tag-${spirit.rarity}">${rarityInfo.code}</span>
                 <span class="astro-coll-stars">${formatStars(spirit.rarity)}</span>
@@ -370,7 +377,7 @@ export class AstrologyView {
               <div class="astro-coll-name">${spirit.name}</div>
               <div class="astro-coll-meta">
                 <span class="element-badge element-${spirit.element}">${spirit.elementLabel}</span>
-                ${bt > 0 ? `<span class="astro-bonus-tag">+${stats.bonusPct}%</span>` : ''}
+                ${bt > 0 ? `<span class="astro-bonus-tag">+${stats.bonusPct}% chỉ số • +${passive.passiveBonusPct}% NT</span>` : ''}
               </div>
               <div class="astro-coll-stats">
                 <span>❤ ${stats.hp}</span>
@@ -378,6 +385,8 @@ export class AstrologyView {
                 <span>🛡 ${stats.def}</span>
                 <span>✦ ${Math.round(stats.critRate * 100)}%</span>
               </div>
+              <div class="astro-coll-passive"><strong>✦ Nội tại${bt > 0 ? ` (+${passive.passiveBonusPct}%)` : ''}:</strong> ${passive.description}</div>
+              <div class="astro-coll-fusion"><strong>⚡ Đồng Hóa (3L):</strong> ${fusion.summary}</div>
               ${
                 !owned
                   ? `<button class="btn-astro-equip" type="button" disabled>Triệu hồi để mở</button>`

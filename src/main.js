@@ -10,13 +10,16 @@ import {
   getCompanionById,
 } from './data/companions.js';
 import {
+  FUSION_CONFIG,
   SPIRIT_LIST,
   RARITY_META,
   computeSpiritEffectiveStats,
+  computeSpiritPassive,
   formatStars,
   getOwnedSpiritIds,
   getSpiritBreakthrough,
   getSpiritById,
+  getSpiritFusionInfo,
   getStarterSpiritForClass,
   isSpiritOwned,
 } from './data/spirits.js';
@@ -209,6 +212,17 @@ export class GameApp {
       onDashDust: (x, y, dir) => this.vfx.spawnDashDust(x, y, dir),
       onProjectile: (payload) => this.vfx.spawnProjectile(payload),
       onFlash: (color, alpha, duration) => this.vfx.triggerFlash(color, alpha, duration),
+      onFusionBurst: ({ x, y, spirit }) => {
+        if (!spirit) return;
+        this.vfx.spawnFusionBurst({
+          x,
+          y,
+          primaryColor: spirit.palette?.primary || '#ffe066',
+          secondaryColor: spirit.palette?.secondary || '#ffffff',
+          accentColor: spirit.palette?.accent || '#fff8d6',
+          element: spirit.element || 'fire',
+        });
+      },
       onSkillTriggered: (slotIndex) => {
         this.hud.flashButton(`.skill-slot[data-slot-index="${slotIndex}"]`);
       },
@@ -332,7 +346,10 @@ export class GameApp {
     });
     this.highlightSelectedCompanionCard();
     if (this.mode === 'battle') {
-      const prevRage = this.state.companion ? this.state.companion.rage : spirit.startRage;
+      if (this.combat.isFused() || (this.state.companion && this.state.companion.fusionState !== 'idle')) {
+        this.combat.endFusion({ silent: true });
+      }
+      const prevRage = this.state.companion ? this.state.companion.rage : FUSION_CONFIG.startEnergy;
       const nextEntity = this.createCompanionEntity(spirit, prevRage);
       this.state.companion = nextEntity;
       this.combat.setCompanion(nextEntity);
@@ -555,6 +572,8 @@ export class GameApp {
       const comp = getSpiritById(id);
       const bt = getSpiritBreakthrough(this.progress, comp.id);
       const stats = computeSpiritEffectiveStats(comp, bt);
+      const passive = computeSpiritPassive(comp, bt, 1);
+      const fusion = getSpiritFusionInfo(comp);
       const rarityInfo = RARITY_META[comp.rarity] || RARITY_META[3];
 
       const card = document.createElement('button');
@@ -576,12 +595,13 @@ export class GameApp {
             <span class="comp-stars rarity-${comp.rarity}">${formatStars(comp.rarity)}</span>
             ${
               bt > 0
-                ? `<span class="spirit-bt-pill active">Đột phá +${bt}</span>`
+                ? `<span class="spirit-bt-pill active">Đột phá +${bt} (+${passive.passiveBonusPct}% NT)</span>`
                 : `<span class="spirit-bt-pill">ĐP +0/5</span>`
             }
           </div>
           <div class="comp-card-role">+${stats.hp} HP • +${stats.atk} Công • +${stats.def} Thủ</div>
-          <div class="comp-card-ult">[Q]: ${comp.activeSkill.name}</div>
+          <div class="comp-card-passive">✦ Nội tại: ${passive.description}</div>
+          <div class="comp-card-fusion">⚡ Đồng Hóa [Q]: ${fusion.summary}</div>
         </div>
       `;
 
@@ -630,10 +650,11 @@ export class GameApp {
       icon: companionData.icon,
       element: companionData.element,
       elementLabel: companionData.elementLabel,
-      ultimateName: companionData.ultimateName,
-      assistRageGain: companionData.assistRageGain,
-      assistSkill: companionData.assistSkill,
-      ultimateSkill: companionData.activeSkill || companionData.ultimateSkill,
+      ultimateName: 'Đồng Hóa',
+      passive: companionData.passive,
+      fusion: companionData.fusion,
+      fusionState: 'idle',
+      mergeAnim: null,
       vfxKey: companionData.vfxKey,
       vfxType: companionData.vfxType,
       followOffsetX,
@@ -643,8 +664,11 @@ export class GameApp {
       scale: BATTLE_FORMATION.companion.scale,
       facing: BATTLE_FORMATION.companion.facing,
       palette: companionData.palette,
-      maxRage: companionData.maxRage,
-      rage: preserveRage !== null ? Math.min(companionData.maxRage, preserveRage) : companionData.startRage,
+      maxRage: FUSION_CONFIG.maxEnergy,
+      rage:
+        preserveRage !== null
+          ? Math.max(0, Math.min(FUSION_CONFIG.maxEnergy, preserveRage))
+          : FUSION_CONFIG.startEnergy,
       statuses: [],
       idlePhase: 1.4,
       spritePlayer: companionSprite,
@@ -1138,6 +1162,13 @@ export class GameApp {
     this.state.player.evasion = effectiveStats.evasion;
     this.state.player.critRate = effectiveStats.critRate;
     this.state.player.skillDamageMultiplier = effectiveStats.skillDamageMultiplier;
+    this.state.player.baseBattleStats = {
+      maxHp: effectiveStats.maxHp,
+      atk: effectiveStats.atk,
+      def: effectiveStats.def,
+      critRate: effectiveStats.critRate,
+      critDamage: effectiveStats.critDamage,
+    };
     this.state.player.wing = effectiveStats.wing;
     this.state.player.weaponEnhance = effectiveStats.weaponEnhance;
     this.state.player.weaponVisual = effectiveStats.weaponVisual;
@@ -1145,6 +1176,7 @@ export class GameApp {
     const wingEntry = this.assetLoader.getWing(wingKey);
     this.state.wingsPlayer = new SpritePlayer({ idle: wingEntry }, 'idle');
     if (this.mode === 'battle') {
+      this.combat.recalculateHeroCombatStats();
       this.syncBattleHud();
     }
   }
@@ -1591,7 +1623,7 @@ export class GameApp {
     const aliveCount = this.state.enemies.filter((e) => e.hp > 0).length;
 
     this.hud.updateHero(this.state.player);
-    this.hud.updateCompanion(this.state.companion, canInput);
+    this.hud.updateCompanion(this.state.companion, canInput, this.state.player);
     this.hud.updateTarget(this.getSelectedEnemy(), aliveCount, this.state.enemies.length);
     this.hud.updateStageHeader(this.state.stage, this.combat.turn, this.combat.state);
     this.hud.updateSkillBar(
@@ -1876,9 +1908,42 @@ export class GameApp {
       if (this.state.player.impactFlash > 0) {
         this.state.player.impactFlash = Math.max(0, this.state.player.impactFlash - dt * 4.5);
       }
+      if (this.state.player.parryAction) {
+        this.state.player.parryAction.elapsed += dt;
+        if (this.state.player.parryAction.elapsed >= this.state.player.parryAction.duration) {
+          this.state.player.parryAction = null;
+        }
+      }
+      const hasAssimSprite = Boolean(
+        this.state.player.fusion?.active &&
+          this.assetLoader.getAssimilationSprite(
+            this.state.player.id || this.state.player.archetype,
+            this.state.player.fusion.spiritId
+          )
+      );
+      const targetScale =
+        this.state.player.fusion?.active && this.state.companion?.fusionState === 'merged'
+          ? (hasAssimSprite ? 1.13 : 1.1)
+          : 1.0;
+      const currentScale = this.state.player.fusionVisualScale || 1.0;
+      const scaleLerp = 1 - Math.exp(-10 * dt);
+      this.state.player.fusionVisualScale = currentScale + (targetScale - currentScale) * scaleLerp;
     }
     if (this.state.companion) {
-      if (this.state.player) {
+      if (this.state.companion.fusionState === 'merging' && this.state.companion.mergeAnim && this.state.player) {
+        const anim = this.state.companion.mergeAnim;
+        anim.elapsed += dt;
+        const duration = Math.max(0.05, anim.duration || 0.28);
+        const t = Math.max(0, Math.min(1, anim.elapsed / duration));
+        const eased = t * t * t;
+        const targetX = this.state.player.x;
+        const targetY = this.state.player.y - 100;
+        this.state.companion.x = anim.fromX + (targetX - anim.fromX) * eased;
+        this.state.companion.y = anim.fromY + (targetY - anim.fromY) * eased;
+        if (t >= 1) {
+          this.combat.completeFusionMergeVisual();
+        }
+      } else if (this.state.companion.fusionState === 'idle' && this.state.player) {
         const anchorX = this.state.player.homeX ?? this.state.player.x;
         const anchorY = this.state.player.homeY ?? this.state.player.y;
         const targetX = anchorX + (this.state.companion.followOffsetX ?? 80);

@@ -1,8 +1,11 @@
 import { CLASS_LIST } from '../data/classes.js';
 import {
+  FUSION_CONFIG,
+  computeSpiritPassive,
   getOwnedSpiritIds,
   getSpiritBreakthrough,
   getSpiritById,
+  getSpiritFusionInfo,
 } from '../data/spirits.js';
 import { getSpiritDataUrl } from '../utils/spiritSlicer.js';
 import { MAX_WEAPON_ENHANCE, getRarityByEnhance, getRarityById } from '../data/items.js';
@@ -147,8 +150,19 @@ export class BattleHud {
     this.renderStatusChips(document.getElementById('hero-statuses'), player.statuses || []);
   }
 
-  updateCompanion(companion, canInput) {
+  updateCompanion(companion, canInput, player = null) {
     if (!companion) return;
+    const fusion = player?.fusion || null;
+    const isFused = Boolean(fusion?.active);
+    const maxEnergy = companion.maxRage || FUSION_CONFIG.maxEnergy;
+    const energy = Math.max(0, Math.min(maxEnergy, companion.rage || 0));
+    const passiveInfo = computeSpiritPassive(
+      companion,
+      companion.breakthrough || 0,
+      isFused && fusion.doublePassive ? 2 : 1
+    );
+    const fusionInfo = getSpiritFusionInfo(companion);
+
     const emblemEl = document.getElementById('companion-emblem');
     const compIcon =
       companion.icon ||
@@ -182,14 +196,35 @@ export class BattleHud {
     elemBadge.textContent = companion.elementLabel;
     elemBadge.className = `element-badge element-${companion.element}`;
 
-    const compPct = Math.max(0, Math.min(100, (companion.rage / companion.maxRage) * 100));
+    const compFrame = document.querySelector('.companion-frame');
+    if (compFrame) {
+      compFrame.classList.toggle('fusion-active', isFused);
+    }
+
+    const fusionBadgeEl = document.getElementById('companion-fusion-badge');
+    if (fusionBadgeEl) {
+      if (isFused) {
+        fusionBadgeEl.textContent = `✦ ĐỒNG HÓA (${fusion.turnsRemaining} lượt)`;
+        fusionBadgeEl.style.borderColor = companion.palette?.accent || '#fde047';
+        fusionBadgeEl.style.boxShadow = `0 0 10px ${companion.palette?.primary || '#f59e0b'}88`;
+        fusionBadgeEl.classList.remove('hidden');
+      } else {
+        fusionBadgeEl.classList.add('hidden');
+      }
+    }
+
     const fillEl = document.getElementById('companion-rage-fill');
+    const compPct = isFused
+      ? Math.max(0, Math.min(100, (fusion.turnsRemaining / FUSION_CONFIG.durationTurns) * 100))
+      : Math.max(0, Math.min(100, (energy / maxEnergy) * 100));
     fillEl.style.width = `${compPct}%`;
     fillEl.style.background = `linear-gradient(90deg, ${companion.palette?.primary || '#2e5cb8'}, ${companion.palette?.accent || '#67d4ff'})`;
-    document.getElementById('companion-rage-text').textContent = `${companion.rage} / ${companion.maxRage}`;
+    document.getElementById('companion-rage-text').textContent = isFused
+      ? `ĐỒNG HÓA • CÒN ${fusion.turnsRemaining}/${FUSION_CONFIG.durationTurns} LƯỢT`
+      : `ĐỒNG HÓA ${energy} / ${maxEnergy}`;
 
     document.getElementById('comp-skill-icon').textContent = compIcon;
-    document.getElementById('comp-skill-name').textContent = `${companion.elementLabel} Linh`;
+    document.getElementById('comp-skill-name').textContent = 'Đồng Hóa';
 
     const compBtn = document.getElementById('btn-companion-skill');
     compBtn.classList.remove(
@@ -202,19 +237,27 @@ export class BattleHud {
       'element-earth'
     );
     compBtn.classList.add(`element-${companion.element}`);
-    if (companion.ultimateSkill) {
-      compBtn.title = `${companion.ultimateSkill.name} (Q) — ${companion.ultimateSkill.description}`;
-    }
+    compBtn.title = `Đồng Hóa (Q): ${fusionInfo.summary} | Nội tại: ${passiveInfo.description}`;
 
-    const ready = canInput && companion.rage >= companion.maxRage;
+    const ready =
+      canInput &&
+      !isFused &&
+      (companion.fusionState || 'idle') === 'idle' &&
+      energy >= maxEnergy;
     const compCost = compBtn.querySelector('.skill-cost');
     if (compCost) {
-      compCost.textContent =
-        companion.rage >= companion.maxRage ? 'SẴN SÀNG!' : `${companion.rage}/${companion.maxRage}`;
+      if (isFused) {
+        compCost.textContent = `CÒN ${fusion.turnsRemaining}L`;
+      } else if (energy >= maxEnergy) {
+        compCost.textContent = 'SẴN SÀNG!';
+      } else {
+        compCost.textContent = `${energy}/${maxEnergy}`;
+      }
     }
 
     compBtn.classList.toggle('ready-pulse', ready);
-    compBtn.classList.toggle('insufficient-rage', companion.rage < companion.maxRage);
+    compBtn.classList.toggle('fusion-active', isFused);
+    compBtn.classList.toggle('insufficient-rage', !isFused && energy < maxEnergy);
     compBtn.disabled = !ready;
   }
 
